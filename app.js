@@ -135,7 +135,7 @@ function renderOverview(){
 }
 const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."]};
 function navigate(page){
- const rolePages={owner:["overview","sales","inventory","customers","expenses","reports","team","purchases","suppliers"],manager:["overview","sales","inventory","customers","expenses","reports","purchases","suppliers"],cashier:["overview","sales","customers"],inventory:["overview","inventory","purchases","suppliers"],staff:["overview"]};
+ const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","purchases","suppliers"],manager:["overview","sales","inventory","customers","credit","expenses","reports","purchases","suppliers"],cashier:["overview","sales","customers","credit"],inventory:["overview","inventory","purchases","suppliers"],staff:["overview"]};
  if(!(rolePages[activeRole]||["overview"]).includes(page)){toast("Your employee role does not have access to this section.");return;}
  currentPage=page;document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
  $("pageCrumb").textContent=pages[page][0];$("pageTitle").innerHTML=pages[page][0]+(page==="overview"?' <span class="wave">✦</span>':"");
@@ -318,7 +318,7 @@ $("businessForm").addEventListener("submit",async e=>{
  }catch(err){msg("setupMessage",err.message);}finally{btn.disabled=false;}
 });
 $("setupSignOut").addEventListener("click",async()=>{await db.auth.signOut();showAuth();});
-$("signOutBtn").addEventListener("click",async()=>{await db.auth.signOut();data={products:[],sales:[],customers:[],expenses:[]};showAuth();});
+$("signOutBtn").addEventListener("click",async()=>{await db.auth.signOut();data={products:[],sales:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[]};showAuth();});
 $("exportBtn").addEventListener("click",()=>{
  const rows=[["Type","Date","Description","Amount (RWF)"]];
  data.sales.forEach(s=>rows.push(["Sale",s.date,s.item,s.amount]));data.expenses.forEach(x=>rows.push(["Expense",x.date,x.description,x.amount]));
