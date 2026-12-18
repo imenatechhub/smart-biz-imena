@@ -1,6 +1,6 @@
 # Smart Biz by IMENA Tech Hub
 
-**Manage. Grow. Succeed.**
+**Smarter Business. Simpler Operations.**
 
 Smart Biz is a business-management workspace being developed for small and medium-sized businesses, starting in Rwanda. The first prototype includes a dashboard, sales entry, product inventory, customer records, expense tracking, and a basic report view.
 
@@ -46,4 +46,4 @@ The current MVP is a static HTML, CSS, and JavaScript prototype. Vercel can host
 ## Brand
 
 Smart Biz by **IMENA Tech Hub**  
-*Manage. Grow. Succeed.*
+*Smarter Business. Simpler Operations.*
