@@ -4,7 +4,9 @@ const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let saleCart=[];
-let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[],attendance:[]};
+let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[],attendance:[],qrTables:[],qrOrders:[]};
+const qrToken=new URLSearchParams(window.location.search).get("qr");
+let guestMenu=[],guestCart={},guestBusinessName="",guestTableName="";
 const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
 const total=a=>a.reduce((s,x)=>s+Number(x.amount||0),0);
@@ -66,7 +68,7 @@ async function startWorkspace(user){
  if(!b.data?.length){showSetup();return;}
  activeBusiness=b.data[0];
  activeRole=m.data.find(x=>x.business_id===activeBusiness.id)?.role||"staff";
- const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers"],cashier:["overview","sales","customers","credit","attendance"],inventory:["overview","inventory","purchases","suppliers","attendance"],staff:["overview","attendance"]};
+ const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","qr"],cashier:["overview","sales","customers","credit","attendance","qr"],inventory:["overview","inventory","purchases","suppliers","attendance"],staff:["overview","attendance","qr"]};
  const allowedPages=rolePages[activeRole]||["overview"];
  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("hidden",!allowedPages.includes(b.dataset.page)));
  if(!allowedPages.includes(currentPage))currentPage="overview";
@@ -94,7 +96,9 @@ async function loadData(){
   canSeePurchases?db.from("suppliers").select("*").eq("business_id",id).order("name"):Promise.resolve(empty),
   canSeePurchases?db.from("purchases").select("*,suppliers(name),purchase_items(item_name,quantity,unit_cost)").eq("business_id",id).order("purchased_at",{ascending:false}):Promise.resolve(empty),
   canSeeCredit?db.from("customer_payments").select("*").eq("business_id",id).order("received_at",{ascending:false}):Promise.resolve(empty),
-  db.from("staff_attendance").select("*").eq("business_id",id).order("check_in",{ascending:false}).limit(150)
+  db.from("staff_attendance").select("*").eq("business_id",id).order("check_in",{ascending:false}).limit(150),
+  db.from("dining_tables").select("*").eq("business_id",id).order("created_at"),
+  db.from("qr_orders").select("*,qr_order_items(*)").eq("business_id",id).order("placed_at",{ascending:false}).limit(100)
  ]);
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];data.saleItems=items.map(i=>({saleId:i.sale_id,productId:i.product_id,name:i.item_name,quantity:+i.quantity,unitPrice:+i.unit_price,lineTotal:+i.line_total}));
@@ -106,6 +110,8 @@ async function loadData(){
  data.purchases=(q[6].data||[]).map(p=>({id:p.id,ref:p.reference,date:p.purchased_at,supplier:p.suppliers?.name||"—",amount:+p.subtotal,items:(p.purchase_items||[]).map(i=>i.item_name+" × "+i.quantity).join(", ")}));
  data.customerPayments=(q[7].data||[]).map(p=>({id:p.id,saleId:p.sale_id,customerId:p.customer_id,amount:+p.amount,method:p.payment_method,reference:p.reference||"",date:p.received_at}));
  data.attendance=(q[8].data||[]).map(a=>({id:a.id,userId:a.user_id,checkIn:a.check_in,checkOut:a.check_out,notes:a.notes||""}));
+ data.qrTables=(q[9].data||[]).map(t=>({id:t.id,name:t.table_name,token:t.public_token,active:t.is_active}));
+ data.qrOrders=(q[10].data||[]).map(o=>({id:o.id,number:o.order_number,tableId:o.table_id,status:o.status,paymentStatus:o.payment_status,customer:o.customer_name||"",notes:o.notes||"",placedAt:o.placed_at,saleId:o.sale_id,items:o.qr_order_items||[]}));
  renderOverview();if(currentPage!=="overview")renderSection();
 }
 function creditPaid(saleId){return data.customerPayments.filter(p=>p.saleId===saleId).reduce((n,p)=>n+p.amount,0);}
@@ -135,9 +141,9 @@ function renderOverview(){
   $("stockSummary").parentElement.classList.add("hidden");
  }else{$("stockSummary").parentElement.classList.remove("hidden");}
 }
-const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."],attendance:["Staff attendance","Check in and out, and review attendance records."]};
+const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."],attendance:["Staff attendance","Check in and out, and review attendance records."],qr:["QR Ordering","Manage table QR codes and customer orders."]};
 function navigate(page){
- const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers"],cashier:["overview","sales","customers","credit","attendance"],inventory:["overview","inventory","purchases","suppliers","attendance"],staff:["overview","attendance"]};
+ const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","qr"],cashier:["overview","sales","customers","credit","attendance","qr"],inventory:["overview","inventory","purchases","suppliers","attendance"],staff:["overview","attendance","qr"]};
  if(!(rolePages[activeRole]||["overview"]).includes(page)){toast("Your employee role does not have access to this section.");return;}
  currentPage=page;document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
  $("pageCrumb").textContent=pages[page][0];$("pageTitle").innerHTML=pages[page][0]+(page==="overview"?' <span class="wave">✦</span>':"");
@@ -210,14 +216,59 @@ function renderAttendance(c=$("sectionContent")){
   }catch(err){toast(err.message||"Attendance could not be saved.");}finally{btn.disabled=false;}
  });
 }
+
+function qrOrderTotal(o){return (o.items||[]).reduce((n,i)=>n+Number(i.line_total||0),0);}
+function renderQrPage(c=$("sectionContent")){
+ $("sectionTitle").textContent="QR Ordering";
+ $("sectionDescription").textContent="Customers scan a table code to order. Staff prepare orders, then completion records the sale and deducts stock.";
+ $("sectionAddBtn").classList.toggle("hidden",!["owner","manager"].includes(activeRole));
+ const tables=data.qrTables||[];
+ const activeOrders=(data.qrOrders||[]).filter(o=>!["served","cancelled"].includes(o.status));
+ const tableCards=tables.map(t=>'<article class="metric-card" style="min-width:220px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><strong>'+esc(t.name)+'</strong><span class="status '+(t.active?"":"low")+'">'+(t.active?"Active":"Paused")+'</span></div><div id="qr_'+esc(t.id)+'" style="display:flex;justify-content:center;padding:12px;background:#fff;margin:12px 0;border-radius:10px"></div><div class="muted" style="word-break:break-all;font-size:11px">'+esc(location.origin+'/?qr='+t.token)+'</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="text-button" data-qr-copy="'+esc(t.id)+'">Copy link</button>'+(["owner","manager"].includes(activeRole)?'<button class="text-button" data-qr-toggle="'+esc(t.id)+'">'+(t.active?"Pause QR":"Activate QR")+'</button>':'')+'</div></article>').join("");
+ const orderCards=activeOrders.map(o=>{
+  const items=o.items.map(i=>'<li>'+esc(i.item_name)+' × '+Number(i.quantity)+' — '+money(i.line_total)+'</li>').join("");
+  const controls=o.status==="new"?'<button class="button button-primary" data-qr-status="preparing" data-order="'+esc(o.id)+'">Start preparing</button>':o.status==="preparing"?'<button class="button button-primary" data-qr-status="ready" data-order="'+esc(o.id)+'">Mark ready</button>':'<label style="display:flex;gap:6px;align-items:center;font-size:12px">Payment <select data-qr-payment="'+esc(o.id)+'" class="search-input"><option value="cash">Cash</option><option value="mobile_money">Mobile Money</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></select></label><button class="button button-primary" data-qr-complete="'+esc(o.id)+'">Complete & record sale</button>';
+  return '<article class="panel" style="padding:16px;margin:12px 0"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><strong>'+esc(o.number)+'</strong><div class="muted">'+esc(tables.find(t=>t.id===o.tableId)?.name||"Table")+' · '+dateText(o.placedAt)+'</div></div><span class="status '+(o.status==="ready"?"":"low")+'">'+esc(o.status.toUpperCase())+'</span></div><ul style="padding-left:20px;margin:12px 0">'+items+'</ul>'+(o.customer?'<div class="muted">Customer: '+esc(o.customer)+'</div>':'')+(o.notes?'<div class="muted">Note: '+esc(o.notes)+'</div>':'')+'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px"><strong>'+money(qrOrderTotal(o))+'</strong>'+controls+'<button class="text-button" style="color:#b45309" data-qr-status="cancelled" data-order="'+esc(o.id)+'">Cancel</button></div></article>';
+ }).join("");
+ c.innerHTML='<div class="eyebrow">TABLE SETUP</div><p class="muted">Add a table to generate its unique QR code. Print the code and place it on the table.</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:14px 0">'+(tableCards||'<div class="empty-box">No QR tables yet. Add your first table to create a scannable menu link.</div>')+'</div><div class="eyebrow" style="margin-top:24px">LIVE CUSTOMER ORDERS</div>'+(orderCards||'<div class="empty-box">No open QR orders. New customer orders will appear here.</div>')+'<h3 style="margin-top:24px">Recent completed orders</h3>'+(data.qrOrders.filter(o=>["served","cancelled"].includes(o.status)).slice(0,10).map(o=>'<div class="data-toolbar"><strong>'+esc(o.number)+'</strong> · '+esc(o.status)+' · '+money(qrOrderTotal(o))+(o.saleId?' · <span class="muted">Sale recorded</span>':'')+'</div>').join("")||'<div class="muted">No completed QR orders yet.</div>');
+ if(window.QRCode)tables.forEach(t=>{const el=$("qr_"+t.id);if(el&&t.active)new QRCode(el,{text:location.origin+'/?qr='+t.token,width:156,height:156,colorDark:"#101d36",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.M});});
+ c.querySelectorAll("[data-qr-copy]").forEach(b=>b.addEventListener("click",async()=>{const t=tables.find(x=>x.id===b.dataset.qrCopy);if(t){try{await navigator.clipboard.writeText(location.origin+'/?qr='+t.token);toast("QR menu link copied.");}catch(e){toast("Copy was blocked by the browser. Use the displayed link.");}}}));
+ c.querySelectorAll("[data-qr-toggle]").forEach(b=>b.addEventListener("click",async()=>{const t=tables.find(x=>x.id===b.dataset.qrToggle);if(!t)return;const r=await db.rpc("set_qr_table_active",{p_business_id:activeBusiness.id,p_table_id:t.id,p_is_active:!t.active});if(r.error){toast(r.error.message);return;}await loadData();toast(t.active?"QR table paused.":"QR table activated.");}));
+ c.querySelectorAll("[data-qr-status]").forEach(b=>b.addEventListener("click",async()=>{const r=await db.rpc("update_qr_order_status",{p_business_id:activeBusiness.id,p_order_id:b.dataset.order,p_status:b.dataset.qrStatus});if(r.error){toast(r.error.message);return;}await loadData();toast("Order updated.");}));
+ c.querySelectorAll("[data-qr-complete]").forEach(b=>b.addEventListener("click",async()=>{const method=c.querySelector('[data-qr-payment="'+b.dataset.qrComplete+'"]').value;b.disabled=true;const r=await db.rpc("complete_qr_order",{p_business_id:activeBusiness.id,p_order_id:b.dataset.qrComplete,p_payment_method:method});if(r.error){toast(r.error.message);b.disabled=false;return;}await loadData();toast("Order completed. Sale and stock updated; receipt "+r.data?.[0]?.receipt_number);}));
+}
+async function startQrGuest(){
+ $("authScreen").classList.add("hidden");$("setupScreen").classList.add("hidden");$("appShell").classList.add("hidden");$("qrGuestScreen").classList.remove("hidden");
+ const host=$("qrGuestContent");host.innerHTML='<div class="empty-box">Loading this table menu…</div>';
+ try{
+  const r=await db.rpc("get_qr_menu",{p_token:qrToken});if(r.error)throw r.error;
+  guestMenu=r.data||[];
+  if(!guestMenu.length)throw new Error("This QR menu has no available items yet, or the code is inactive.");
+  guestBusinessName=guestMenu[0].business_name;guestTableName=guestMenu[0].table_name;guestMenu=guestMenu.filter(p=>p.product_id);
+  renderGuestMenu();
+ }catch(err){host.innerHTML='<div class="empty-box"><strong>Menu unavailable</strong><p>'+esc(err.message||"Please ask staff for assistance.")+'</p></div>';}
+}
+function renderGuestMenu(){
+ const host=$("qrGuestContent");
+ const items=guestMenu.map(p=>{const q=guestCart[p.product_id]||0;return '<article class="metric-card" style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><strong>'+esc(p.product_name)+'</strong><div class="muted">'+esc(p.category||"")+'</div><div style="margin-top:5px;font-weight:700">'+money(p.unit_price)+'</div></div><div style="display:flex;gap:8px;align-items:center"><button type="button" class="button button-light" data-guest-minus="'+esc(p.product_id)+'">−</button><strong>'+q+'</strong><button type="button" class="button button-primary" data-guest-plus="'+esc(p.product_id)+'">＋</button></div></div></article>';}).join("");
+ const cart=guestMenu.filter(p=>(guestCart[p.product_id]||0)>0);
+ const totalAmount=cart.reduce((n,p)=>n+(guestCart[p.product_id]*Number(p.unit_price)),0);
+ host.innerHTML='<div class="eyebrow">TABLE '+esc(guestTableName.toUpperCase())+'</div><h2 style="margin:4px 0 16px">Our menu</h2>'+items+'<div class="panel" style="padding:16px;margin-top:18px"><h3>Your order</h3>'+(cart.length?cart.map(p=>'<div class="data-toolbar">'+esc(p.product_name)+' × '+guestCart[p.product_id]+' <strong style="float:right">'+money(guestCart[p.product_id]*p.unit_price)+'</strong></div>').join(""):'<p class="muted">Add items from the menu to begin.</p>')+'<div style="display:flex;justify-content:space-between;margin:14px 0;font-size:18px"><strong>Total</strong><strong>'+money(totalAmount)+'</strong></div><label class="field">Your name (optional)<input id="guestCustomerName" maxlength="100" placeholder="Name"></label><label class="field">Special request (optional)<textarea id="guestOrderNotes" maxlength="500" rows="2" placeholder="No onions, allergies, etc."></textarea></label><button class="button button-primary" id="guestPlaceOrder" style="width:100%" '+(cart.length?"":"disabled")+'>Send order to staff</button><p class="muted" style="font-size:12px;margin-top:10px">Payment is made to staff when they serve you. Stock is updated when staff complete the order.</p></div>';
+ host.querySelectorAll("[data-guest-plus]").forEach(b=>b.addEventListener("click",()=>{guestCart[b.dataset.guestPlus]=(guestCart[b.dataset.guestPlus]||0)+1;renderGuestMenu();}));
+ host.querySelectorAll("[data-guest-minus]").forEach(b=>b.addEventListener("click",()=>{guestCart[b.dataset.guestMinus]=Math.max(0,(guestCart[b.dataset.guestMinus]||0)-1);renderGuestMenu();}));
+ const submit=$("guestPlaceOrder");if(submit)submit.addEventListener("click",async()=>{submit.disabled=true;const items=guestMenu.filter(p=>(guestCart[p.product_id]||0)>0).map(p=>({product_id:p.product_id,quantity:guestCart[p.product_id]}));const r=await db.rpc("place_qr_order",{p_token:qrToken,p_items:items,p_customer_name:$("guestCustomerName").value.trim()||null,p_notes:$("guestOrderNotes").value.trim()||null});if(r.error){toast(r.error.message);submit.disabled=false;return;}host.innerHTML='<div class="panel" style="padding:24px;text-align:center"><div class="eyebrow">ORDER RECEIVED</div><h2>Thank you!</h2><p>Your order number</p><div style="font-size:26px;font-weight:800;margin:12px 0">'+esc(r.data?.[0]?.order_number||"")+'</div><p class="muted">Your order has been sent to the staff. Please pay when your order is served.</p><button class="button button-light" onclick="location.reload()">Place another order</button></div>';});
+}
+
 function renderSection(){
  if(currentPage==="team"){renderTeam();return;}
  if(currentPage==="attendance"){renderAttendance();return;}
- const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments"};
- const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history."};
- $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports");$("sectionAddBtn").textContent=currentPage==="purchases"?"＋ Record purchase":currentPage==="suppliers"?"＋ Add supplier":currentPage==="credit"?"＋ Record payment":"＋ Add new";
+ if(currentPage==="qr"){renderQrPage();return;}
+ const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments",qr:"Table QR codes and incoming customer orders"};
+ const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history.",qr:"Create table QR codes, receive customer orders and send completed orders into sales and inventory."};
+ $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports"||currentPage==="qr"&&!["owner","manager"].includes(activeRole));$("sectionAddBtn").textContent=currentPage==="purchases"?"＋ Record purchase":currentPage==="suppliers"?"＋ Add supplier":currentPage==="credit"?"＋ Record payment":currentPage==="qr"?"＋ Add table":"＋ Add new";
  const c=$("sectionContent");
  if(currentPage==="reports"){renderReports(c);return;}
+ if(currentPage==="qr"){renderQrPage(c);return;}
  let heads=[],rows=[];
  if(currentPage==="inventory"){heads=["PRODUCT","CATEGORY","PRICE","STOCK STATUS","QUANTITY","ACTIONS"];rows=data.products.map(p=>[esc(p.name),esc(p.category),money(p.price),p.stock<=p.threshold?'<span class="status low">Low stock</span>':'<span class="status">In stock</span>',p.stock,'<button class="text-button" data-stock-adjust="'+esc(p.id)+'">Adjust stock</button>']);}
  if(currentPage==="sales"){heads=["REFERENCE","DATE","ITEM","PAYMENT","AMOUNT","RECEIPT"];rows=data.sales.map(s=>[esc(s.ref),dateText(s.date),esc(s.item),esc(s.payment),money(s.amount),'<button class="text-button" data-receipt="'+esc(s.id)+'">Print receipt</button>']);}
@@ -243,6 +294,7 @@ function openModal(type){
  activeForm=type;
  const specs={
  team_invite:{title:"Invite an employee",fields:[["email","Employee email address","email","name@example.com"],["role","Assign role","select",["manager","cashier","inventory","staff"]]]},
+ qr_table:{title:"Add a QR ordering table",fields:[["table_name","Table name or number","text","e.g. Table 1 or Patio 2"]]},
  supplier:{title:"Add a supplier",fields:[["name","Supplier name","text","Company or person name"],["phone","Phone number","tel","+250..."],["email","Email (optional)","email","supplier@example.com"],["address","Address (optional)","text","Location"]]},
  customer_payment:{title:"Record a customer payment",fields:[["sale_id","Credit sale","select",data.sales.filter(s=>s.payment==="credit"&&s.customerId&&creditBalance(s)>0).map(s=>s.id)],["amount","Payment amount (RWF)","number","Amount received"],["payment_method","Payment method","select",["cash","mobile_money","bank_transfer","card","other"]],["reference","Transaction reference (optional)","text","Mobile money transaction ID"],["notes","Notes (optional)","text","Additional details"]]},
  purchase:{title:"Record a purchase",fields:[["supplier_id","Supplier","select",["",...data.suppliers.map(s=>s.id)]],["product_id","Product","select",data.products.map(p=>p.id)],["quantity","Quantity received","number","e.g. 10"],["unit_cost","Unit cost (RWF)","number","e.g. 1500"],["notes","Notes (optional)","text","Invoice or delivery note"]]},
@@ -302,7 +354,9 @@ async function teamAction(payload,successMessage){
 async function saveEntry(e){
  e.preventDefault();const v=Object.fromEntries(new FormData(e.target).entries()),bid=activeBusiness.id;
  try{
-  if(activeForm==="team_invite"){
+  if(activeForm==="qr_table"){
+   const r=await db.rpc("create_qr_table",{p_business_id:bid,p_table_name:v.table_name.trim()});if(r.error)throw r.error;
+  }else if(activeForm==="team_invite"){
    const r=await db.functions.invoke("manage-team",{body:{action:"invite",business_id:activeBusiness.id,email:v.email,role:v.role}});
    if(r.error)throw r.error;if(r.data?.error)throw new Error(r.data.error);
    $("modalBackdrop").classList.add("hidden");await renderTeam();toast(r.data?.message||"Employee invitation processed.");return;
@@ -339,7 +393,7 @@ async function saveEntry(e){
 document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
 document.querySelectorAll("[data-goto]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.goto)));
 $("newSaleBtn").addEventListener("click",()=>openModal("sale"));
-$("sectionAddBtn").addEventListener("click",()=>openModal(({inventory:"product",customers:"customer",expenses:"expense",sales:"sale",team:"team_invite",purchases:"purchase",suppliers:"supplier",credit:"customer_payment"})[currentPage]));
+$("sectionAddBtn").addEventListener("click",()=>openModal(({inventory:"product",customers:"customer",expenses:"expense",sales:"sale",team:"team_invite",purchases:"purchase",suppliers:"supplier",credit:"customer_payment",qr:"qr_table"})[currentPage]));
 $("closeModal").addEventListener("click",()=>$("modalBackdrop").classList.add("hidden"));
 $("cancelModal").addEventListener("click",()=>$("modalBackdrop").classList.add("hidden"));
 $("modalBackdrop").addEventListener("click",e=>{if(e.target===$("modalBackdrop"))$("modalBackdrop").classList.add("hidden");});
@@ -376,4 +430,4 @@ $("exportBtn").addEventListener("click",()=>{
  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"})),a=document.createElement("a");a.href=url;a.download="smart-biz-records.csv";a.click();URL.revokeObjectURL(url);
 });
 db.auth.onAuthStateChange((_event,session)=>{if(session?.user)setTimeout(()=>startWorkspace(session.user).catch(e=>msg("authMessage",e.message)),0);else{sessionUser=null;activeBusiness=null;showAuth();}});
-(async()=>{authModeSet("signin");const r=await db.auth.getSession();if(r.error){msg("authMessage",r.error.message);return;}if(r.data.session){try{await startWorkspace(r.data.session.user);}catch(e){showAuth();msg("authMessage",e.message||"Could not load workspace.");}}else showAuth();})();
+(async()=>{authModeSet("signin");if(qrToken){await startQrGuest();return;}const r=await db.auth.getSession();if(r.error){msg("authMessage",r.error.message);return;}if(r.data.session){try{await startWorkspace(r.data.session.user);}catch(e){showAuth();msg("authMessage",e.message||"Could not load workspace.");}}else showAuth();})();
