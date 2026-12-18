@@ -142,6 +142,25 @@ function navigate(page){
  $("pageSubtitle").textContent=pages[page][1];$("overviewPage").classList.toggle("hidden",page!=="overview");$("genericPage").classList.toggle("hidden",page==="overview");
  if(page!=="overview")renderSection();$("sidebar").classList.remove("open");
 }
+
+function renderCreditPage(c){
+ const creditSales=data.sales.filter(s=>s.payment==="credit"&&s.customerId);
+ const outstanding=creditSales.filter(s=>creditBalance(s)>0);
+ const totalDue=outstanding.reduce((n,s)=>n+creditBalance(s),0);
+ const totalCollected=creditSales.reduce((n,s)=>n+creditPaid(s.id),0);
+ const cards='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Outstanding balance</div><div class="metric-value">'+money(totalDue)+'</div></article><article class="metric-card"><div class="metric-top">Collected against credit</div><div class="metric-value">'+money(totalCollected)+'</div></article><article class="metric-card"><div class="metric-top">Unpaid credit sales</div><div class="metric-value">'+outstanding.length+'</div></article></div>';
+ const rows=outstanding.map(s=>{const customer=data.customers.find(x=>x.id===s.customerId);return '<tr><td>'+dateText(s.date)+'</td><td>'+esc(customer?.name||"Customer")+'</td><td>'+esc(s.ref)+'</td><td>'+money(s.amount)+'</td><td>'+money(creditPaid(s.id))+'</td><td><strong>'+money(creditBalance(s))+'</strong></td><td><button class="text-button" data-collect-sale="'+esc(s.id)+'">Record payment</button></td></tr>';}).join("");
+ const payments=data.customerPayments.map(p=>{const sale=data.sales.find(s=>s.id===p.saleId);const customer=data.customers.find(x=>x.id===p.customerId);return '<tr><td>'+dateText(p.date)+'</td><td>'+esc(customer?.name||"Customer")+'</td><td>'+esc(sale?.ref||"—")+'</td><td>'+esc(p.method.replaceAll("_"," "))+'</td><td>'+esc(p.reference||"—")+'</td><td>'+money(p.amount)+'</td></tr>';}).join("");
+ c.innerHTML=cards+'<h3 style="margin:22px 0 10px">Outstanding customer balances</h3>'+(rows?'<div class="table-scroll"><table><thead><tr><th>DATE</th><th>CUSTOMER</th><th>SALE REF</th><th>SALE TOTAL</th><th>PAID</th><th>BALANCE</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="empty-box">No outstanding customer credit. Credit sales will appear here.</div>')+'<h3 style="margin:24px 0 10px">Payment history</h3>'+(payments?'<div class="table-scroll"><table><thead><tr><th>DATE</th><th>CUSTOMER</th><th>SALE REF</th><th>METHOD</th><th>REFERENCE</th><th>AMOUNT</th></tr></thead><tbody>'+payments+'</tbody></table></div>':'<div class="empty-box">Customer repayments will appear here.</div>');
+ c.querySelectorAll("[data-collect-sale]").forEach(b=>b.addEventListener("click",()=>{openModal("customer_payment");$("f_sale_id").value=b.dataset.collectSale;const sale=data.sales.find(s=>s.id===b.dataset.collectSale);$("f_amount").max=creditBalance(sale);$("f_amount").placeholder="Up to "+creditBalance(sale).toLocaleString("en-US");}));
+}
+function optionLabel(field,value){
+ if(field==="stock_product"||field==="product_id")return esc(data.products.find(p=>p.id===value)?.name||"Product");
+ if(field==="supplier_id")return esc(data.suppliers.find(s=>s.id===value)?.name||"Supplier");
+ if(field==="sale_id"){const s=data.sales.find(x=>x.id===value);return s?esc(s.ref+" · "+(data.customers.find(c=>c.id===s.customerId)?.name||"Customer")+" · Due "+money(creditBalance(s))):"Choose credit sale";}
+ return value===""?"No option selected":esc(String(value).replaceAll("_"," "));
+}
+
 function renderSection(){
  if(currentPage==="team"){renderTeam();return;}
  const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments"};
@@ -156,6 +175,7 @@ function renderSection(){
  if(currentPage==="expenses"){heads=["DATE","CATEGORY","DESCRIPTION","AMOUNT"];rows=data.expenses.map(x=>[dateText(x.date),esc(x.category),esc(x.description),money(x.amount)]);}
  if(currentPage==="purchases"){heads=["REFERENCE","DATE","SUPPLIER","ITEMS RECEIVED","TOTAL"];rows=data.purchases.map(x=>[esc(x.ref),dateText(x.date),esc(x.supplier),esc(x.items),money(x.amount)]);}
  if(currentPage==="suppliers"){heads=["SUPPLIER","PHONE","EMAIL","ADDRESS"];rows=data.suppliers.map(x=>[esc(x.name),esc(x.phone),esc(x.email),esc(x.address)]);}
+ if(currentPage==="credit"){renderCreditPage(c);return;}
  c.innerHTML='<div class="data-toolbar"><input class="search-input" id="tableSearch" placeholder="Search records..." /></div>'+(rows.length?'<div class="table-scroll"><table><thead><tr>'+heads.map(h=>"<th>"+h+"</th>").join("")+'</tr></thead><tbody>'+rows.map(r=>"<tr>"+r.map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>":'<div class="empty-box"><strong>No records yet</strong>Your saved records will appear here when you add them.</div>');
  c.querySelectorAll("[data-receipt]").forEach(b=>b.addEventListener("click",()=>printReceipt(b.dataset.receipt)));
  c.querySelectorAll("[data-stock-adjust]").forEach(b=>b.addEventListener("click",()=>{openModal("stock_adjustment");$("f_stock_product").value=b.dataset.stockAdjust;}));
