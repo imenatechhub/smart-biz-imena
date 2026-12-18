@@ -4,7 +4,7 @@ const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let saleCart=[];
-let data={products:[],sales:[],customers:[],expenses:[]};
+let data={products:[],sales:[],customers:[],expenses:[],suppliers:[],purchases:[]};
 const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
 const total=a=>a.reduce((s,x)=>s+Number(x.amount||0),0);
@@ -66,7 +66,7 @@ async function startWorkspace(user){
  if(!b.data?.length){showSetup();return;}
  activeBusiness=b.data[0];
  activeRole=m.data.find(x=>x.business_id===activeBusiness.id)?.role||"staff";
- const rolePages={owner:["overview","sales","inventory","customers","expenses","reports","team"],manager:["overview","sales","inventory","customers","expenses","reports"],cashier:["overview","sales","customers"],inventory:["overview","inventory"],staff:["overview"]};
+ const rolePages={owner:["overview","sales","inventory","customers","expenses","reports","team"],manager:["overview","sales","inventory","customers","expenses","reports","purchases","suppliers"],cashier:["overview","sales","customers"],inventory:["overview","inventory","purchases","suppliers"],staff:["overview"]};
  const allowedPages=rolePages[activeRole]||["overview"];
  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("hidden",!allowedPages.includes(b.dataset.page)));
  if(!allowedPages.includes(currentPage))currentPage="overview";
@@ -82,13 +82,16 @@ async function loadData(){
  const canSeeSales=["owner","manager","cashier"].includes(activeRole);
  const canSeeCustomers=["owner","manager","cashier"].includes(activeRole);
  const canSeeExpenses=["owner","manager"].includes(activeRole);
+ const canSeePurchases=["owner","manager","inventory"].includes(activeRole);
  const empty={data:[],error:null};
  const q=await Promise.all([
   canSeeProducts?(activeRole==="cashier"?db.rpc("get_sale_catalog",{p_business_id:id}):db.from("products").select("id,name,category,selling_price,stock_quantity,low_stock_threshold,is_active").eq("business_id",id).eq("is_active",true).order("name")):Promise.resolve(empty),
   canSeeSales?db.from("sales").select("*").eq("business_id",id).order("sold_at",{ascending:false}):Promise.resolve(empty),
   canSeeCustomers?db.from("customers").select("*").eq("business_id",id).order("name"):Promise.resolve(empty),
   canSeeExpenses?db.from("expenses").select("*").eq("business_id",id).order("expense_date",{ascending:false}):Promise.resolve(empty),
-  canSeeSales?db.from("sale_items").select("*").eq("business_id",id):Promise.resolve(empty)
+  canSeeSales?db.from("sale_items").select("*").eq("business_id",id):Promise.resolve(empty),
+  canSeePurchases?db.from("suppliers").select("*").eq("business_id",id).order("name"):Promise.resolve(empty),
+  canSeePurchases?db.from("purchases").select("*,suppliers(name),purchase_items(item_name,quantity,unit_cost)").eq("business_id",id).order("purchased_at",{ascending:false}):Promise.resolve(empty)
  ]);
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];
@@ -96,6 +99,8 @@ async function loadData(){
  data.sales=(q[1].data||[]).map(s=>({id:s.id,ref:s.receipt_number,date:s.sold_at,customerId:s.customer_id,item:items.filter(i=>i.sale_id===s.id).map(i=>i.item_name+" × "+i.quantity).join(", ")||"Sale",subtotal:+s.subtotal,discount:+s.discount,amount:+s.total,payment:s.payment_method}));
  data.customers=(q[2].data||[]).map(c=>({id:c.id,name:c.name,phone:c.phone||"",email:c.email||""}));
  data.expenses=(q[3].data||[]).map(e=>({id:e.id,date:e.expense_date,category:e.category||"",description:e.title,amount:+e.amount}));
+ data.suppliers=(q[5].data||[]).map(s=>({id:s.id,name:s.name,phone:s.phone||"",email:s.email||"",address:s.address||""}));
+ data.purchases=(q[6].data||[]).map(p=>({id:p.id,ref:p.reference,date:p.purchased_at,supplier:p.suppliers?.name||"—",amount:+p.subtotal,items:(p.purchase_items||[]).map(i=>i.item_name+" × "+i.quantity).join(", ")}));
  renderOverview();if(currentPage!=="overview")renderSection();
 }
 function lowStock(){return data.products.filter(p=>p.stock<=p.threshold);}
@@ -123,7 +128,7 @@ function renderOverview(){
   $("stockSummary").parentElement.classList.add("hidden");
  }else{$("stockSummary").parentElement.classList.remove("hidden");}
 }
-const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."]};
+const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."]};
 function navigate(page){
  const rolePages={owner:["overview","sales","inventory","customers","expenses","reports","team"],manager:["overview","sales","inventory","customers","expenses","reports"],cashier:["overview","sales","customers"],inventory:["overview","inventory"],staff:["overview"]};
  if(!(rolePages[activeRole]||["overview"]).includes(page)){toast("Your employee role does not have access to this section.");return;}
@@ -134,9 +139,9 @@ function navigate(page){
 }
 function renderSection(){
  if(currentPage==="team"){renderTeam();return;}
- const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary"};
- const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles."};
- $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports");
+ const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory"};
+ const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from."};
+ $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports");$("sectionAddBtn").textContent=currentPage==="purchases"?"＋ Record purchase":currentPage==="suppliers"?"＋ Add supplier":"＋ Add new";
  const c=$("sectionContent");
  if(currentPage==="reports"){c.innerHTML='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Revenue</div><div class="metric-value">'+money(total(data.sales))+'</div></article><article class="metric-card"><div class="metric-top">Expenses</div><div class="metric-value">'+money(total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Net (before other costs)</div><div class="metric-value">'+money(total(data.sales)-total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Transactions</div><div class="metric-value">'+data.sales.length+'</div></article></div><p style="color:#8994a6;font-size:11px">Figures are loaded from your online business records.</p>';return;}
  let heads=[],rows=[];
@@ -144,6 +149,8 @@ function renderSection(){
  if(currentPage==="sales"){heads=["REFERENCE","DATE","ITEM","PAYMENT","AMOUNT","RECEIPT"];rows=data.sales.map(s=>[esc(s.ref),dateText(s.date),esc(s.item),esc(s.payment),money(s.amount),'<button class="text-button" data-receipt="'+esc(s.id)+'">Print receipt</button>']);}
  if(currentPage==="customers"){heads=["NAME","PHONE","EMAIL"];rows=data.customers.map(x=>[esc(x.name),esc(x.phone),esc(x.email)]);}
  if(currentPage==="expenses"){heads=["DATE","CATEGORY","DESCRIPTION","AMOUNT"];rows=data.expenses.map(x=>[dateText(x.date),esc(x.category),esc(x.description),money(x.amount)]);}
+ if(currentPage==="purchases"){heads=["REFERENCE","DATE","SUPPLIER","ITEMS RECEIVED","TOTAL"];rows=data.purchases.map(x=>[esc(x.ref),dateText(x.date),esc(x.supplier),esc(x.items),money(x.amount)]);}
+ if(currentPage==="suppliers"){heads=["SUPPLIER","PHONE","EMAIL","ADDRESS"];rows=data.suppliers.map(x=>[esc(x.name),esc(x.phone),esc(x.email),esc(x.address)]);}
  c.innerHTML='<div class="data-toolbar"><input class="search-input" id="tableSearch" placeholder="Search records..." /></div>'+(rows.length?'<div class="table-scroll"><table><thead><tr>'+heads.map(h=>"<th>"+h+"</th>").join("")+'</tr></thead><tbody>'+rows.map(r=>"<tr>"+r.map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>":'<div class="empty-box"><strong>No records yet</strong>Your saved records will appear here when you add them.</div>');
  c.querySelectorAll("[data-receipt]").forEach(b=>b.addEventListener("click",()=>printReceipt(b.dataset.receipt)));
  c.querySelectorAll("[data-stock-adjust]").forEach(b=>b.addEventListener("click",()=>{openModal("stock_adjustment");$("f_stock_product").value=b.dataset.stockAdjust;}));
@@ -161,6 +168,8 @@ function openModal(type){
  activeForm=type;
  const specs={
  team_invite:{title:"Invite an employee",fields:[["email","Employee email address","email","name@example.com"],["role","Assign role","select",["manager","cashier","inventory","staff"]]]},
+ supplier:{title:"Add a supplier",fields:[["name","Supplier name","text","Company or person name"],["phone","Phone number","tel","+250..."],["email","Email (optional)","email","supplier@example.com"],["address","Address (optional)","text","Location"]]},
+ purchase:{title:"Record a purchase",fields:[["supplier_id","Supplier","select",["",...data.suppliers.map(s=>s.id)]],["product_id","Product","select",data.products.map(p=>p.id)],["quantity","Quantity received","number","e.g. 10"],["unit_cost","Unit cost (RWF)","number","e.g. 1500"],["notes","Notes (optional)","text","Invoice or delivery note"]]},
  stock_adjustment:{title:"Adjust stock",fields:[["stock_product","Product","select",data.products.map(p=>p.id)],["movement_type","Movement type","select",["purchase","adjustment","return","damage"]],["quantity_change","Quantity change (+/- for adjustment)","number","e.g. 5"],["note","Note (optional)","text","e.g. New stock delivery"]]},
  sale:{title:"Record a sale",fields:[["product","Choose stock product (optional)","select",["",...data.products.map(p=>p.name)]],["item","Product / service name","text","e.g. Bottled water"],["quantity","Quantity","number","e.g. 1"],["amount","Total amount (RWF)","number","e.g. 500"],["payment","Payment method","select",["cash","mobile_money","bank_transfer","card","credit","other"]],["customer","Customer name (optional)","text","Customer name"]]},
  product:{title:"Add a product",fields:[["name","Product name","text","e.g. Sugar"],["category","Category","text","e.g. Groceries"],["price","Selling price (RWF)","number","e.g. 2000"],["cost","Purchase price (RWF)","number","e.g. 1500"],["stock","Opening quantity","number","e.g. 20"],["threshold","Low stock alert quantity","number","e.g. 5"]]},
@@ -223,6 +232,11 @@ async function saveEntry(e){
    $("modalBackdrop").classList.add("hidden");await renderTeam();toast(r.data?.message||"Employee invitation processed.");return;
   }else if(activeForm==="product"){
    const r=await db.from("products").insert({business_id:bid,name:v.name.trim(),category:v.category||null,selling_price:+v.price,purchase_price:+(v.cost||0),stock_quantity:+v.stock,low_stock_threshold:+(v.threshold||5)});if(r.error)throw r.error;
+  }else if(activeForm==="supplier"){
+   const r=await db.from("suppliers").insert({business_id:bid,name:v.name.trim(),phone:v.phone||null,email:v.email||null,address:v.address||null});if(r.error)throw r.error;
+  }else if(activeForm==="purchase"){
+   if(!v.product_id||+v.quantity<=0||+v.unit_cost<0)throw new Error("Choose a product and enter a valid quantity and unit cost.");
+   const r=await db.rpc("record_purchase",{p_business_id:bid,p_supplier_id:v.supplier_id||null,p_items:[{product_id:v.product_id,quantity:+v.quantity,unit_cost:+v.unit_cost}],p_notes:v.notes||null});if(r.error)throw r.error;
   }else if(activeForm==="stock_adjustment"){
    const r=await db.rpc("adjust_stock",{p_business_id:bid,p_product_id:v.stock_product,p_movement_type:v.movement_type,p_quantity_change:+v.quantity_change,p_note:v.note||null});if(r.error)throw r.error;
   }else if(activeForm==="customer"){
@@ -244,7 +258,7 @@ async function saveEntry(e){
 document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
 document.querySelectorAll("[data-goto]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.goto)));
 $("newSaleBtn").addEventListener("click",()=>openModal("sale"));
-$("sectionAddBtn").addEventListener("click",()=>openModal(({inventory:"product",customers:"customer",expenses:"expense",sales:"sale",team:"team_invite"})[currentPage]));
+$("sectionAddBtn").addEventListener("click",()=>openModal(({inventory:"product",customers:"customer",expenses:"expense",sales:"sale",team:"team_invite",purchases:"purchase",suppliers:"supplier"})[currentPage]));
 $("closeModal").addEventListener("click",()=>$("modalBackdrop").classList.add("hidden"));
 $("cancelModal").addEventListener("click",()=>$("modalBackdrop").classList.add("hidden"));
 $("modalBackdrop").addEventListener("click",e=>{if(e.target===$("modalBackdrop"))$("modalBackdrop").classList.add("hidden");});
