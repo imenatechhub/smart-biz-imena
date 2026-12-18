@@ -139,25 +139,27 @@ function renderSection(){
  const c=$("sectionContent");
  if(currentPage==="reports"){c.innerHTML='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Revenue</div><div class="metric-value">'+money(total(data.sales))+'</div></article><article class="metric-card"><div class="metric-top">Expenses</div><div class="metric-value">'+money(total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Net (before other costs)</div><div class="metric-value">'+money(total(data.sales)-total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Transactions</div><div class="metric-value">'+data.sales.length+'</div></article></div><p style="color:#8994a6;font-size:11px">Figures are loaded from your online business records.</p>';return;}
  let heads=[],rows=[];
- if(currentPage==="inventory"){heads=["PRODUCT","CATEGORY","PRICE","STOCK STATUS","QUANTITY"];rows=data.products.map(p=>[esc(p.name),esc(p.category),money(p.price),p.stock<=p.threshold?'<span class="status low">Low stock</span>':'<span class="status">In stock</span>',p.stock]);}
+ if(currentPage==="inventory"){heads=["PRODUCT","CATEGORY","PRICE","STOCK STATUS","QUANTITY","ACTIONS"];rows=data.products.map(p=>[esc(p.name),esc(p.category),money(p.price),p.stock<=p.threshold?'<span class="status low">Low stock</span>':'<span class="status">In stock</span>',p.stock,'<button class="text-button" data-stock-adjust="'+esc(p.id)+'">Adjust stock</button>']);}
  if(currentPage==="sales"){heads=["REFERENCE","DATE","ITEM","PAYMENT","AMOUNT","RECEIPT"];rows=data.sales.map(s=>[esc(s.ref),dateText(s.date),esc(s.item),esc(s.payment),money(s.amount),'<button class="text-button" data-receipt="'+esc(s.id)+'">Print receipt</button>']);}
  if(currentPage==="customers"){heads=["NAME","PHONE","EMAIL"];rows=data.customers.map(x=>[esc(x.name),esc(x.phone),esc(x.email)]);}
  if(currentPage==="expenses"){heads=["DATE","CATEGORY","DESCRIPTION","AMOUNT"];rows=data.expenses.map(x=>[dateText(x.date),esc(x.category),esc(x.description),money(x.amount)]);}
  c.innerHTML='<div class="data-toolbar"><input class="search-input" id="tableSearch" placeholder="Search records..." /></div>'+(rows.length?'<div class="table-scroll"><table><thead><tr>'+heads.map(h=>"<th>"+h+"</th>").join("")+'</tr></thead><tbody>'+rows.map(r=>"<tr>"+r.map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>":'<div class="empty-box"><strong>No records yet</strong>Your saved records will appear here when you add them.</div>');
  c.querySelectorAll("[data-receipt]").forEach(b=>b.addEventListener("click",()=>printReceipt(b.dataset.receipt)));
+ c.querySelectorAll("[data-stock-adjust]").forEach(b=>b.addEventListener("click",()=>{openModal("stock_adjustment");$("f_stock_product").value=b.dataset.stockAdjust;}));
  const search=$("tableSearch");if(search)search.addEventListener("input",()=>{const q=search.value.toLowerCase();c.querySelectorAll("tbody tr").forEach(tr=>tr.classList.toggle("hidden",!tr.textContent.toLowerCase().includes(q)));});
 }
 function openModal(type){
  activeForm=type;
  const specs={
  team_invite:{title:"Invite an employee",fields:[["email","Employee email address","email","name@example.com"],["role","Assign role","select",["manager","cashier","inventory","staff"]]]},
+ stock_adjustment:{title:"Adjust stock",fields:[["stock_product","Product","select",data.products.map(p=>p.id)],["movement_type","Movement type","select",["purchase","adjustment","return","damage"]],["quantity_change","Quantity change (+/- for adjustment)","number","e.g. 5"],["note","Note (optional)","text","e.g. New stock delivery"]]},
  sale:{title:"Record a sale",fields:[["product","Choose stock product (optional)","select",["",...data.products.map(p=>p.name)]],["item","Product / service name","text","e.g. Bottled water"],["quantity","Quantity","number","e.g. 1"],["amount","Total amount (RWF)","number","e.g. 500"],["payment","Payment method","select",["cash","mobile_money","bank_transfer","card","credit","other"]],["customer","Customer name (optional)","text","Customer name"]]},
  product:{title:"Add a product",fields:[["name","Product name","text","e.g. Sugar"],["category","Category","text","e.g. Groceries"],["price","Selling price (RWF)","number","e.g. 2000"],["cost","Purchase price (RWF)","number","e.g. 1500"],["stock","Opening quantity","number","e.g. 20"],["threshold","Low stock alert quantity","number","e.g. 5"]]},
  customer:{title:"Add a customer",fields:[["name","Customer name","text","Full name"],["phone","Phone number","tel","+250..."],["email","Email (optional)","email","name@example.com"]]},
  expense:{title:"Record an expense",fields:[["category","Category","text","e.g. Transport"],["description","Description","text","What was it for?"],["amount","Amount (RWF)","number","e.g. 5000"]]}
  };
  const spec=specs[type];$("modalTitle").textContent=spec.title;
- $("formFields").innerHTML=spec.fields.map(f=>'<div class="field '+(f[0]==="description"?"full":"")+'"><label for="f_'+f[0]+'">'+f[1]+'</label>'+(f[2]==="select"?'<select id="f_'+f[0]+'" name="'+f[0]+'">'+f[3].map(o=>'<option value="'+esc(o)+'">'+(o===""?"No stock product / custom item":esc(o.replaceAll("_"," ")))+"</option>").join("")+'</select>':'<input id="f_'+f[0]+'" name="'+f[0]+'" type="'+f[2]+'" placeholder="'+f[3]+'" '+(f[2]==="number"?'min="0" step="0.001"':"")+' '+(["customer","email"].includes(f[0])?"":"required")+' />')+'</div>').join("");
+ $("formFields").innerHTML=spec.fields.map(f=>'<div class="field '+(f[0]==="description"?"full":"")+'"><label for="f_'+f[0]+'">'+f[1]+'</label>'+(f[2]==="select"?'<select id="f_'+f[0]+'" name="'+f[0]+'">'+f[3].map(o=>'<option value="'+esc(o)+'">'+(f[0]==="stock_product"?esc(data.products.find(p=>p.id===o)?.name||"Product"):(o===""?"No stock product / custom item":esc(o.replaceAll("_"," "))))+"</option>").join("")+'</select>':'<input id="f_'+f[0]+'" name="'+f[0]+'" type="'+f[2]+'" placeholder="'+f[3]+'" '+(f[2]==="number"?(f[0]==="quantity_change"?'min="-1000000" step="0.001"':'min="0" step="0.001"'):"")+' '+(["customer","email"].includes(f[0])?"":"required")+' />')+'</div>').join("");
  if(type==="sale"){
   $("f_customer").required=false;
   const syncSaleAmount=()=>{const product=data.products.find(p=>p.name===$("f_product").value);const qty=+$("f_quantity").value||0;if(product&&qty>0)$("f_amount").value=(product.price*qty).toFixed(0);};
@@ -201,6 +203,8 @@ async function saveEntry(e){
    $("modalBackdrop").classList.add("hidden");await renderTeam();toast(r.data?.message||"Employee invitation processed.");return;
   }else if(activeForm==="product"){
    const r=await db.from("products").insert({business_id:bid,name:v.name.trim(),category:v.category||null,selling_price:+v.price,purchase_price:+(v.cost||0),stock_quantity:+v.stock,low_stock_threshold:+(v.threshold||5)});if(r.error)throw r.error;
+  }else if(activeForm==="stock_adjustment"){
+   const r=await db.rpc("adjust_stock",{p_business_id:bid,p_product_id:v.stock_product,p_movement_type:v.movement_type,p_quantity_change:+v.quantity_change,p_note:v.note||null});if(r.error)throw r.error;
   }else if(activeForm==="customer"){
    const r=await db.from("customers").insert({business_id:bid,name:v.name.trim(),phone:v.phone||null,email:v.email||null});if(r.error)throw r.error;
   }else if(activeForm==="expense"){
