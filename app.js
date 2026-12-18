@@ -597,35 +597,42 @@ $("entryForm").addEventListener("submit",saveEntry);
 $("authToggle").addEventListener("click",()=>authModeSet(authMode==="signin"?"signup":"signin"));
 $("forgotPasswordBtn").addEventListener("click",()=>authModeSet("forgot"));
 async function getPasswordRecoverySession(){
- let result=await db.auth.getSession();
- if(result.error)throw result.error;
- if(result.data.session)return result.data.session;
- if(recoverySession?.access_token&&recoverySession?.refresh_token){
-  const restored=await db.auth.setSession({access_token:recoverySession.access_token,refresh_token:recoverySession.refresh_token});
-  if(restored.error)throw restored.error;
-  if(restored.data.session)return restored.data.session;
- }
+ let session=recoverySession;
+ const current=await db.auth.getSession();
+ if(current.error)throw current.error;
+ if(current.data.session)session=current.data.session;
  const params=new URLSearchParams(window.location.search);
  const tokenHash=params.get("token_hash");
- if(tokenHash){
+ if(!session&&tokenHash){
   const verified=await db.auth.verifyOtp({token_hash:tokenHash,type:"recovery"});
   if(verified.error)throw verified.error;
-  if(verified.data.session){recoverySession=verified.data.session;return verified.data.session;}
+  session=verified.data.session||null;
  }
- const hash=new URLSearchParams(window.location.hash.replace(/^#/,""));
- const accessToken=hash.get("access_token"),refreshToken=hash.get("refresh_token");
- if(accessToken&&refreshToken){
-  const restored=await db.auth.setSession({access_token:accessToken,refresh_token:refreshToken});
-  if(restored.error)throw restored.error;
-  if(restored.data.session){recoverySession=restored.data.session;return restored.data.session;}
+ if(!session){
+  const hash=new URLSearchParams(window.location.hash.replace(/^#/,""));
+  const accessToken=hash.get("access_token"),refreshToken=hash.get("refresh_token");
+  if(accessToken&&refreshToken){
+   const restored=await db.auth.setSession({access_token:accessToken,refresh_token:refreshToken});
+   if(restored.error)throw restored.error;
+   session=restored.data.session||null;
+  }
  }
- const code=params.get("code");
- if(code){
-  const exchanged=await db.auth.exchangeCodeForSession(code);
-  if(exchanged.error)throw exchanged.error;
-  if(exchanged.data.session){recoverySession=exchanged.data.session;return exchanged.data.session;}
+ if(!session){
+  const code=params.get("code");
+  if(code){
+   const exchanged=await db.auth.exchangeCodeForSession(code);
+   if(exchanged.error)throw exchanged.error;
+   session=exchanged.data.session||null;
+  }
  }
- throw new Error("Your password-reset link has not created a valid session. Please request a fresh reset link and open it in the same browser.");
+ if(!session?.access_token||!session?.refresh_token)throw new Error("The reset link did not provide a valid recovery session. Request a new reset email and open its link in this same browser.");
+ const restored=await db.auth.setSession({access_token:session.access_token,refresh_token:session.refresh_token});
+ if(restored.error)throw restored.error;
+ const verifiedUser=await db.auth.getUser();
+ if(verifiedUser.error)throw verifiedUser.error;
+ if(!verifiedUser.data.user)throw new Error("Your recovery session could not be verified. Please request a fresh reset link.");
+ recoverySession=restored.data.session||session;
+ return recoverySession;
 }
 $("authForm").addEventListener("submit",async e=>{
  e.preventDefault();const btn=$("authSubmit");btn.disabled=true;msg("authMessage","Please wait…",true);
