@@ -18,7 +18,7 @@ Smart Biz is a business operating workspace for small and medium-sized businesse
 - Automatic stock deduction when a sale matches an inventory product
 - Stock movement records for sales
 - Live inventory updates using Supabase Realtime, with a periodic refresh fallback
-- Product inventory with opening quantities and low-stock thresholds
+- Product inventory with opening quantities, low-stock thresholds and controlled stock adjustments (purchases, returns, damage and corrections)
 - Customer records
 - Expense records
 - Basic sales and expense reporting
@@ -43,8 +43,8 @@ The current application is a static web app and does not require a paid build se
 
 ## Planned development roadmap
 
-1. Improve product management, stock adjustments, purchases and stock history.
-2. Add richer sales carts, discounts and split payments.
+1. Add richer sales carts, discounts and split payments.
+2. Add stock history screens and supplier/purchase records.
 3. Add customer balances, credit tracking and payment follow-up.
 4. Expand expenses, profit summaries and date-filtered reports.
 5. Improve staff invitations, permissions and audit history.
