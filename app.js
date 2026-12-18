@@ -4,7 +4,7 @@ const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let saleCart=[];
-let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[],attendance:[],qrTables:[],qrOrders:[],qrAssets:[]};
+let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[],attendance:[],qrTables:[],qrOrders:[],qrAssets:[],bookings:[]};
 const qrToken=new URLSearchParams(window.location.search).get("qr");
 const qrAssetToken=new URLSearchParams(window.location.search).get("qra");
 let guestMenu=[],guestCart={},guestBusinessName="",guestTableName="",guestCustomerName="",guestOrderNotes="";
@@ -69,7 +69,7 @@ async function startWorkspace(user){
  if(!b.data?.length){showSetup();return;}
  activeBusiness=b.data[0];
  activeRole=m.data.find(x=>x.business_id===activeBusiness.id)?.role||"staff";
- const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","qr"],cashier:["overview","sales","customers","credit","attendance","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","qr"],staff:["overview","attendance","qr"]};
+ const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","bookings","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","bookings","qr"],cashier:["overview","sales","customers","credit","attendance","bookings","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","qr"],staff:["overview","attendance","bookings","qr"]};
  const allowedPages=rolePages[activeRole]||["overview"];
  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("hidden",!allowedPages.includes(b.dataset.page)));
  if(!allowedPages.includes(currentPage))currentPage="overview";
@@ -100,7 +100,8 @@ async function loadData(){
   db.from("staff_attendance").select("*").eq("business_id",id).order("check_in",{ascending:false}).limit(150),
   db.from("dining_tables").select("*").eq("business_id",id).order("created_at"),
   db.from("qr_orders").select("*,qr_order_items(*)").eq("business_id",id).order("placed_at",{ascending:false}).limit(100),
-  db.from("qr_assets").select("*").eq("business_id",id).order("created_at",{ascending:false})
+  db.from("qr_assets").select("*").eq("business_id",id).order("created_at",{ascending:false}),
+  db.from("bookings").select("*").eq("business_id",id).order("starts_at",{ascending:false}).limit(300)
  ]);
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];data.saleItems=items.map(i=>({saleId:i.sale_id,productId:i.product_id,name:i.item_name,quantity:+i.quantity,unitPrice:+i.unit_price,lineTotal:+i.line_total}));
@@ -115,6 +116,7 @@ async function loadData(){
  data.qrTables=(q[9].data||[]).map(t=>({id:t.id,name:t.table_name,token:t.public_token,active:t.is_active}));
  data.qrOrders=(q[10].data||[]).map(o=>({id:o.id,number:o.order_number,tableId:o.table_id,status:o.status,paymentStatus:o.payment_status,customer:o.customer_name||"",notes:o.notes||"",placedAt:o.placed_at,saleId:o.sale_id,items:o.qr_order_items||[]}));
  data.qrAssets=(q[11].data||[]).map(a=>({id:a.id,type:a.qr_type,label:a.label,content:a.content,description:a.description||"",active:a.is_active,token:a.public_token,scans:+a.scan_count||0,createdAt:a.created_at}));
+ data.bookings=(q[12].data||[]).map(b=>({id:b.id,ref:b.booking_reference,name:b.customer_name,phone:b.customer_phone||"",email:b.customer_email||"",service:b.service_name,startsAt:b.starts_at,duration:+b.duration_minutes,partySize:+b.party_size,amount:+b.amount,deposit:+b.deposit,status:b.status,notes:b.notes||""}));
  renderOverview();if(currentPage!=="overview")renderSection();
 }
 function creditPaid(saleId){return data.customerPayments.filter(p=>p.saleId===saleId).reduce((n,p)=>n+p.amount,0);}
@@ -144,9 +146,9 @@ function renderOverview(){
   $("stockSummary").parentElement.classList.add("hidden");
  }else{$("stockSummary").parentElement.classList.remove("hidden");}
 }
-const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."],attendance:["Staff attendance","Check in and out, and review attendance records."],qr:["QR Ordering","Manage table QR codes and customer orders."]};
+const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."],attendance:["Staff attendance","Check in and out, and review attendance records."],bookings:["Bookings & Reservations","Schedule appointments, reservations and customer visits."],qr:["QR & Smart Access","Manage reusable QR codes and customer orders."]};
 function navigate(page){
- const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","qr"],cashier:["overview","sales","customers","credit","attendance","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","qr"],staff:["overview","attendance","qr"]};
+ const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","bookings","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","bookings","qr"],cashier:["overview","sales","customers","credit","attendance","bookings","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","qr"],staff:["overview","attendance","bookings","qr"]};
  if(!(rolePages[activeRole]||["overview"]).includes(page)){toast("Your employee role does not have access to this section.");return;}
  currentPage=page;document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
  $("pageCrumb").textContent=pages[page][0];$("pageTitle").innerHTML=pages[page][0]+(page==="overview"?' <span class="wave">✦</span>':"");
@@ -286,12 +288,28 @@ function renderGuestMenu(){
  const submit=$("guestPlaceOrder");if(submit)submit.addEventListener("click",async()=>{submit.disabled=true;const items=guestMenu.filter(p=>(guestCart[p.product_id]||0)>0).map(p=>({product_id:p.product_id,quantity:guestCart[p.product_id]}));const r=await db.rpc("place_qr_order",{p_token:qrToken,p_items:items,p_customer_name:$("guestCustomerName").value.trim()||null,p_notes:$("guestOrderNotes").value.trim()||null});if(r.error){toast(r.error.message);submit.disabled=false;return;}host.innerHTML='<div class="panel" style="padding:24px;text-align:center"><div class="eyebrow">ORDER RECEIVED</div><h2>Thank you!</h2><p>Your order number</p><div style="font-size:26px;font-weight:800;margin:12px 0">'+esc(r.data?.[0]?.order_number||"")+'</div><p class="muted">Your order has been sent to the staff. Please pay when your order is served.</p><button class="button button-light" onclick="location.reload()">Place another order</button></div>';});
 }
 
+
+function renderBookings(c=$("sectionContent")){
+ const all=data.bookings||[];
+ const upcoming=all.filter(b=>new Date(b.startsAt)>=new Date()&&!["cancelled","completed","no_show"].includes(b.status));
+ const pending=all.filter(b=>b.status==="pending");
+ const today=all.filter(b=>new Date(b.startsAt).toDateString()===new Date().toDateString()&&!["cancelled"].includes(b.status));
+ const fmt=v=>new Date(v).toLocaleString("en-GB",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+ const statusLabel={pending:"Pending",confirmed:"Confirmed",completed:"Completed",cancelled:"Cancelled",no_show:"No show"};
+ const cards='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Upcoming bookings</div><div class="metric-value">'+upcoming.length+'</div><div class="metric-foot">Future appointments and reservations</div></article><article class="metric-card"><div class="metric-top">Pending confirmation</div><div class="metric-value">'+pending.length+'</div><div class="metric-foot">Waiting for staff confirmation</div></article><article class="metric-card"><div class="metric-top">Scheduled today</div><div class="metric-value">'+today.length+'</div><div class="metric-foot">Bookings on today’s calendar</div></article></div>';
+ const rows=all.map(b=>'<tr><td><strong>'+esc(b.ref)+'</strong></td><td>'+esc(b.name)+'</td><td>'+esc(b.service)+'</td><td>'+fmt(b.startsAt)+'</td><td>'+b.duration+' min</td><td>'+b.partySize+'</td><td>'+money(b.amount)+'</td><td><span class="status '+(b.status==="confirmed"||b.status==="completed"?"":"low")+'">'+esc(statusLabel[b.status]||b.status)+'</span></td><td>'+((["owner","manager","staff"].includes(activeRole)&&!["cancelled","completed","no_show"].includes(b.status))?'<select class="search-input" style="min-width:120px;padding:7px" data-booking-status="'+esc(b.id)+'"><option value="pending" '+(b.status==="pending"?"selected":"")+'>Pending</option><option value="confirmed" '+(b.status==="confirmed"?"selected":"")+'>Confirmed</option><option value="completed" '+(b.status==="completed"?"selected":"")+'>Completed</option><option value="cancelled">Cancelled</option><option value="no_show">No show</option></select><button class="text-button" data-booking-save="'+esc(b.id)+'">Save</button>':'—')+'</td></tr>').join("");
+ c.innerHTML=cards+'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 10px"><div><h3 style="margin:0">All bookings</h3><p class="muted">Appointments, room reservations, table bookings and customer visits.</p></div><input class="search-input" id="bookingSearch" placeholder="Search customer, service or reference"></div>'+(rows?'<div class="table-scroll"><table><thead><tr><th>REFERENCE</th><th>CUSTOMER</th><th>SERVICE / RESOURCE</th><th>DATE & TIME</th><th>DURATION</th><th>PEOPLE</th><th>PRICE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="empty-box"><strong>No bookings yet</strong>Create an appointment or reservation to get started.</div>');
+ const search=$("bookingSearch");if(search)search.addEventListener("input",()=>{const q=search.value.toLowerCase();c.querySelectorAll("tbody tr").forEach(tr=>tr.classList.toggle("hidden",!tr.textContent.toLowerCase().includes(q)));});
+ c.querySelectorAll("[data-booking-save]").forEach(b=>b.addEventListener("click",async()=>{const id=b.dataset.bookingSave;const status=c.querySelector('[data-booking-status="'+id+'"]').value;b.disabled=true;const r=await db.from("bookings").update({status,updated_at:new Date().toISOString()}).eq("id",id).eq("business_id",activeBusiness.id);if(r.error){toast(r.error.message);b.disabled=false;return;}await loadData();toast("Booking status updated.");}));
+}
+
 function renderSection(){
  if(currentPage==="team"){renderTeam();return;}
  if(currentPage==="attendance"){renderAttendance();return;}
+ if(currentPage==="bookings"){renderBookings();return;}
  if(currentPage==="qr"){renderQrPage();return;}
- const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments",qr:"QR & Smart Access Centre"};
- const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history.",qr:"Manage reusable QR codes for your whole business, plus table ordering and live orders."};
+ const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments",bookings:"Bookings & Reservations",qr:"QR & Smart Access Centre"};
+ const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history.",bookings:"Create and manage appointments, reservations and customer visits.",qr:"Manage reusable QR codes for your whole business, plus table ordering and live orders."};
  $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports"||currentPage==="qr"&&!["owner","manager"].includes(activeRole));$("sectionAddBtn").textContent=currentPage==="purchases"?"＋ Record purchase":currentPage==="suppliers"?"＋ Add supplier":currentPage==="credit"?"＋ Record payment":currentPage==="qr"?"＋ Create QR code":"＋ Add new";
  const c=$("sectionContent");
  if(currentPage==="reports"){renderReports(c);return;}
@@ -304,6 +322,7 @@ function renderSection(){
  if(currentPage==="purchases"){heads=["REFERENCE","DATE","SUPPLIER","ITEMS RECEIVED","TOTAL"];rows=data.purchases.map(x=>[esc(x.ref),dateText(x.date),esc(x.supplier),esc(x.items),money(x.amount)]);}
  if(currentPage==="suppliers"){heads=["SUPPLIER","PHONE","EMAIL","ADDRESS"];rows=data.suppliers.map(x=>[esc(x.name),esc(x.phone),esc(x.email),esc(x.address)]);}
  if(currentPage==="credit"){renderCreditPage(c);return;}
+ if(currentPage==="bookings"){renderBookings(c);return;}
  c.innerHTML='<div class="data-toolbar"><input class="search-input" id="tableSearch" placeholder="Search records..." /></div>'+(rows.length?'<div class="table-scroll"><table><thead><tr>'+heads.map(h=>"<th>"+h+"</th>").join("")+'</tr></thead><tbody>'+rows.map(r=>"<tr>"+r.map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>":'<div class="empty-box"><strong>No records yet</strong>Your saved records will appear here when you add them.</div>');
  c.querySelectorAll("[data-receipt]").forEach(b=>b.addEventListener("click",()=>printReceipt(b.dataset.receipt)));
  c.querySelectorAll("[data-stock-adjust]").forEach(b=>b.addEventListener("click",()=>{openModal("stock_adjustment");$("f_stock_product").value=b.dataset.stockAdjust;}));
@@ -330,7 +349,8 @@ function openModal(type){
  sale:{title:"Record a sale",fields:[["product","Choose stock product (optional)","select",["",...data.products.map(p=>p.name)]],["item","Product / service name","text","e.g. Bottled water"],["quantity","Quantity","number","e.g. 1"],["amount","Total amount (RWF)","number","e.g. 500"],["payment","Payment method","select",["cash","mobile_money","bank_transfer","card","credit","other"]],["customer","Customer name (optional)","text","Customer name"]]},
  product:{title:"Add a product",fields:[["name","Product name","text","e.g. Sugar"],["category","Category","text","e.g. Groceries"],["price","Selling price (RWF)","number","e.g. 2000"],["cost","Purchase price (RWF)","number","e.g. 1500"],["stock","Opening quantity","number","e.g. 20"],["threshold","Low stock alert quantity","number","e.g. 5"]]},
  customer:{title:"Add a customer",fields:[["name","Customer name","text","Full name"],["phone","Phone number","tel","+250..."],["email","Email (optional)","email","name@example.com"]]},
- expense:{title:"Record an expense",fields:[["category","Category","text","e.g. Transport"],["description","Description","text","What was it for?"],["amount","Amount (RWF)","number","e.g. 5000"]]}
+ expense:{title:"Record an expense",fields:[["category","Category","text","e.g. Transport"],["description","Description","text","What was it for?"],["amount","Amount (RWF)","number","e.g. 5000"]]},
+ booking:{title:"Create a booking",fields:[["customer_name","Customer name","text","Full name"],["customer_phone","Phone number","tel","+250..."],["customer_email","Email (optional)","email","name@example.com"],["service_name","Service / room / table","text","e.g. Haircut, Room 2, Table 5"],["starts_at","Date and time","datetime-local",""],["duration_minutes","Duration (minutes)","number","60"],["party_size","Number of people","number","1"],["amount","Total price (RWF)","number","0"],["deposit","Deposit received (RWF)","number","0"],["notes","Notes (optional)","text","Special requests or details"]]}
  };
  const spec=specs[type];$("modalTitle").textContent=spec.title;
  $("formFields").innerHTML=spec.fields.map(f=>'<div class="field '+(f[0]==="description"?"full":"")+'"><label for="f_'+f[0]+'">'+f[1]+'</label>'+(f[2]==="select"?'<select id="f_'+f[0]+'" name="'+f[0]+'">'+f[3].map(o=>'<option value="'+esc(o)+'">'+optionLabel(f[0],o)+"</option>").join("")+'</select>':'<input id="f_'+f[0]+'" name="'+f[0]+'" type="'+f[2]+'" placeholder="'+f[3]+'" '+(f[2]==="number"?(f[0]==="quantity_change"?'min="-1000000" step="0.001"':'min="0" step="0.001"'):"")+' '+(["customer","email","phone","address","notes","reference"].includes(f[0])?"":"required")+' />')+'</div>').join("");
@@ -385,7 +405,16 @@ async function teamAction(payload,successMessage){
 async function saveEntry(e){
  e.preventDefault();const v=Object.fromEntries(new FormData(e.target).entries()),bid=activeBusiness.id;
  try{
-  if(activeForm==="qr_table"){
+  if(activeForm==="booking"){
+   const start=new Date(v.starts_at);
+   if(!v.customer_name.trim()||!v.service_name.trim()||!v.starts_at||Number.isNaN(start.getTime()))throw new Error("Enter the customer, service and a valid booking date and time.");
+   if(start.getTime()<Date.now()-60000)throw new Error("Booking time must be in the future.");
+   const amount=Number(v.amount||0),deposit=Number(v.deposit||0);
+   if(amount<0||deposit<0||deposit>amount)throw new Error("Deposit must be between zero and the total price.");
+   const ref="BK-"+Date.now().toString(36).toUpperCase();
+   const r=await db.from("bookings").insert({business_id:bid,booking_reference:ref,customer_name:v.customer_name.trim(),customer_phone:v.customer_phone||null,customer_email:v.customer_email||null,service_name:v.service_name.trim(),starts_at:start.toISOString(),duration_minutes:Number(v.duration_minutes||60),party_size:Number(v.party_size||1),amount,deposit,notes:v.notes||null,created_by:sessionUser.id});
+   if(r.error)throw r.error;
+  }else if(activeForm==="qr_table"){
    const r=await db.rpc("create_qr_table",{p_business_id:bid,p_table_name:v.table_name.trim()});if(r.error)throw r.error;
   }else if(activeForm==="qr_asset"){
    if(!["owner","manager"].includes(activeRole))throw new Error("Only owners and managers can create QR codes.");
@@ -428,7 +457,7 @@ async function saveEntry(e){
 document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
 document.querySelectorAll("[data-goto]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.goto)));
 $("newSaleBtn").addEventListener("click",()=>openModal("sale"));
-$("sectionAddBtn").addEventListener("click",()=>openModal(({inventory:"product",customers:"customer",expenses:"expense",sales:"sale",team:"team_invite",purchases:"purchase",suppliers:"supplier",credit:"customer_payment",qr:"qr_asset"})[currentPage]));
+$("sectionAddBtn").addEventListener("click",()=>openModal(({inventory:"product",customers:"customer",expenses:"expense",sales:"sale",team:"team_invite",purchases:"purchase",suppliers:"supplier",credit:"customer_payment",bookings:"booking",qr:"qr_asset"})[currentPage]));
 $("closeModal").addEventListener("click",()=>$("modalBackdrop").classList.add("hidden"));
 $("cancelModal").addEventListener("click",()=>$("modalBackdrop").classList.add("hidden"));
 $("modalBackdrop").addEventListener("click",e=>{if(e.target===$("modalBackdrop"))$("modalBackdrop").classList.add("hidden");});
