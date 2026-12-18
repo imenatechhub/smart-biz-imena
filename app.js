@@ -2,7 +2,7 @@ const SUPABASE_URL="https://qgnnzybeafqcsaqronpl.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY="sb_publishable_tVpz1JO5ix1EHu1kFqm9Bw_algtXmsu";
 const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
-let inventoryChannel=null,inventoryRefreshTimer=null;
+let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let data={products:[],sales:[],customers:[],expenses:[]};
 const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
@@ -25,6 +25,8 @@ function showAuth(){$("appShell").classList.add("hidden");$("setupScreen").class
 function showSetup(){$("appShell").classList.add("hidden");$("authScreen").classList.add("hidden");$("setupScreen").classList.remove("hidden");}
 function subscribeInventoryUpdates(){
  if(inventoryChannel){db.removeChannel(inventoryChannel);inventoryChannel=null;}
+ if(inventoryRefreshInterval){clearInterval(inventoryRefreshInterval);inventoryRefreshInterval=null;}
+ if(inventoryRefreshTimer){clearTimeout(inventoryRefreshTimer);inventoryRefreshTimer=null;}
  if(!activeBusiness||!["owner","manager","inventory"].includes(activeRole))return;
  const businessId=activeBusiness.id;
  inventoryChannel=db.channel("inventory-live-"+businessId)
@@ -37,6 +39,10 @@ function subscribeInventoryUpdates(){
    inventoryRefreshTimer=setTimeout(()=>loadData().catch(err=>console.error("Live inventory refresh failed:",err)),200);
   })
   .subscribe((status,error)=>{if(status==="CHANNEL_ERROR"||status==="TIMED_OUT")console.error("Inventory live updates:",status,error);});
+ // Realtime is the primary update path; this lightweight fallback catches missed events.
+ inventoryRefreshInterval=setInterval(()=>{
+  if(document.visibilityState==="visible")loadData().catch(err=>console.error("Inventory fallback refresh failed:",err));
+ },15000);
 }
 async function startWorkspace(user){
  sessionUser=user;
