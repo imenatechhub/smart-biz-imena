@@ -1,7 +1,7 @@
 const SUPABASE_URL="https://qgnnzybeafqcsaqronpl.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY="sb_publishable_tVpz1JO5ix1EHu1kFqm9Bw_algtXmsu";
 const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
-let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
+let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[],recoverySession=null;
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let saleCart=[];
 let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[],attendance:[],qrTables:[],qrOrders:[],qrAssets:[],bookings:[],storeOrders:[]};
@@ -596,6 +596,37 @@ $("mobileMenu").addEventListener("click",()=>$("sidebar").classList.toggle("open
 $("entryForm").addEventListener("submit",saveEntry);
 $("authToggle").addEventListener("click",()=>authModeSet(authMode==="signin"?"signup":"signin"));
 $("forgotPasswordBtn").addEventListener("click",()=>authModeSet("forgot"));
+async function getPasswordRecoverySession(){
+ let result=await db.auth.getSession();
+ if(result.error)throw result.error;
+ if(result.data.session)return result.data.session;
+ if(recoverySession?.access_token&&recoverySession?.refresh_token){
+  const restored=await db.auth.setSession({access_token:recoverySession.access_token,refresh_token:recoverySession.refresh_token});
+  if(restored.error)throw restored.error;
+  if(restored.data.session)return restored.data.session;
+ }
+ const params=new URLSearchParams(window.location.search);
+ const tokenHash=params.get("token_hash");
+ if(tokenHash){
+  const verified=await db.auth.verifyOtp({token_hash:tokenHash,type:"recovery"});
+  if(verified.error)throw verified.error;
+  if(verified.data.session){recoverySession=verified.data.session;return verified.data.session;}
+ }
+ const hash=new URLSearchParams(window.location.hash.replace(/^#/,""));
+ const accessToken=hash.get("access_token"),refreshToken=hash.get("refresh_token");
+ if(accessToken&&refreshToken){
+  const restored=await db.auth.setSession({access_token:accessToken,refresh_token:refreshToken});
+  if(restored.error)throw restored.error;
+  if(restored.data.session){recoverySession=restored.data.session;return restored.data.session;}
+ }
+ const code=params.get("code");
+ if(code){
+  const exchanged=await db.auth.exchangeCodeForSession(code);
+  if(exchanged.error)throw exchanged.error;
+  if(exchanged.data.session){recoverySession=exchanged.data.session;return exchanged.data.session;}
+ }
+ throw new Error("Your password-reset link has not created a valid session. Please request a fresh reset link and open it in the same browser.");
+}
 $("authForm").addEventListener("submit",async e=>{
  e.preventDefault();const btn=$("authSubmit");btn.disabled=true;msg("authMessage","Please wait…",true);
  try{
@@ -608,6 +639,7 @@ $("authForm").addEventListener("submit",async e=>{
   }else if(authMode==="recovery"){
    if(password.length<6)throw new Error("Your new password must be at least 6 characters.");
    if(password!==$("authPasswordConfirm").value)throw new Error("The passwords do not match.");
+   const recovery=await getPasswordRecoverySession();if(!recovery?.user)throw new Error("The reset session is missing. Please request a fresh reset link.");
    const r=await db.auth.updateUser({password});if(r.error)throw r.error;
    await db.auth.signOut();
    authModeSet("signin");$("authPassword").value="";
@@ -648,5 +680,5 @@ $("exportBtn").addEventListener("click",()=>{
  const csv=rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\n");
  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"})),a=document.createElement("a");a.href=url;a.download="smart-biz-records.csv";a.click();URL.revokeObjectURL(url);
 });
-db.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"){showAuth();authModeSet("recovery");return;}if(session?.user){if(authMode==="recovery")return;setTimeout(()=>startWorkspace(session.user).catch(e=>msg("authMessage",e.message)),0);}else{sessionUser=null;activeBusiness=null;showAuth();}});
+db.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"){recoverySession=session||null;showAuth();authModeSet("recovery");return;}if(session?.user){if(authMode==="recovery")return;setTimeout(()=>startWorkspace(session.user).catch(e=>msg("authMessage",e.message)),0);}else{sessionUser=null;activeBusiness=null;showAuth();}});
 (async()=>{authModeSet("signin");if(publicStoreSlug){await startPublicStoreGuest();return;}if(qrAssetToken){await startQrAssetGuest();return;}if(qrToken){await startQrGuest();return;}const r=await db.auth.getSession();if(r.error){msg("authMessage",r.error.message);return;}if(r.data.session){try{await startWorkspace(r.data.session.user);}catch(e){showAuth();msg("authMessage",e.message||"Could not load workspace.");}}else showAuth();})();
