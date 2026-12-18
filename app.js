@@ -27,8 +27,10 @@ function subscribeInventoryUpdates(){
  if(inventoryChannel){db.removeChannel(inventoryChannel);inventoryChannel=null;}
  if(inventoryRefreshInterval){clearInterval(inventoryRefreshInterval);inventoryRefreshInterval=null;}
  if(inventoryRefreshTimer){clearTimeout(inventoryRefreshTimer);inventoryRefreshTimer=null;}
- if(!activeBusiness||!["owner","manager","inventory","cashier"].includes(activeRole))return;
+ const canSubscribe=["owner","manager","inventory"].includes(activeRole);
+ if(!activeBusiness||(!canSubscribe&&activeRole!=="cashier"))return;
  const businessId=activeBusiness.id;
+ if(canSubscribe){
  inventoryChannel=db.channel("inventory-live-"+businessId)
   .on("postgres_changes",{event:"UPDATE",schema:"public",table:"products",filter:"business_id=eq."+businessId},()=>{
    clearTimeout(inventoryRefreshTimer);
@@ -39,6 +41,7 @@ function subscribeInventoryUpdates(){
    inventoryRefreshTimer=setTimeout(()=>loadData().catch(err=>console.error("Live inventory refresh failed:",err)),200);
   })
   .subscribe((status,error)=>{if(status==="CHANNEL_ERROR"||status==="TIMED_OUT")console.error("Inventory live updates:",status,error);});
+ }
  // Realtime is the primary update path; this lightweight fallback catches missed events.
  inventoryRefreshInterval=setInterval(()=>{
   if(document.visibilityState==="visible")loadData().catch(err=>console.error("Inventory fallback refresh failed:",err));
@@ -72,7 +75,7 @@ async function loadData(){
  const canSeeExpenses=["owner","manager"].includes(activeRole);
  const empty={data:[],error:null};
  const q=await Promise.all([
-  canSeeProducts?db.from("products").select("id,name,category,selling_price,stock_quantity,low_stock_threshold,is_active").eq("business_id",id).eq("is_active",true).order("name"):Promise.resolve(empty),
+  canSeeProducts?(activeRole==="cashier"?db.rpc("get_sale_catalog",{p_business_id:id}):db.from("products").select("id,name,category,selling_price,stock_quantity,low_stock_threshold,is_active").eq("business_id",id).eq("is_active",true).order("name")):Promise.resolve(empty),
   canSeeSales?db.from("sales").select("*").eq("business_id",id).order("sold_at",{ascending:false}):Promise.resolve(empty),
   canSeeCustomers?db.from("customers").select("*").eq("business_id",id).order("name"):Promise.resolve(empty),
   canSeeExpenses?db.from("expenses").select("*").eq("business_id",id).order("expense_date",{ascending:false}):Promise.resolve(empty),
