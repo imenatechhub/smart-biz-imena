@@ -101,7 +101,8 @@ async function loadData(){
   db.from("dining_tables").select("*").eq("business_id",id).order("created_at"),
   db.from("qr_orders").select("*,qr_order_items(*)").eq("business_id",id).order("placed_at",{ascending:false}).limit(100),
   db.from("qr_assets").select("*").eq("business_id",id).order("created_at",{ascending:false}),
-  db.from("bookings").select("*").eq("business_id",id).order("starts_at",{ascending:false}).limit(300)
+  db.from("bookings").select("*").eq("business_id",id).order("starts_at",{ascending:false}).limit(300),
+  db.from("business_events").select("id,event_type,entity_type,summary,metadata,occurred_at").eq("business_id",id).order("occurred_at",{ascending:false}).limit(12)
  ]);
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];data.saleItems=items.map(i=>({saleId:i.sale_id,productId:i.product_id,name:i.item_name,quantity:+i.quantity,unitPrice:+i.unit_price,lineTotal:+i.line_total}));
@@ -117,6 +118,7 @@ async function loadData(){
  data.qrOrders=(q[10].data||[]).map(o=>({id:o.id,number:o.order_number,tableId:o.table_id,status:o.status,paymentStatus:o.payment_status,customer:o.customer_name||"",notes:o.notes||"",placedAt:o.placed_at,saleId:o.sale_id,items:o.qr_order_items||[]}));
  data.qrAssets=(q[11].data||[]).map(a=>({id:a.id,type:a.qr_type,label:a.label,content:a.content,description:a.description||"",active:a.is_active,token:a.public_token,scans:+a.scan_count||0,createdAt:a.created_at}));
  data.bookings=(q[12].data||[]).map(b=>({id:b.id,ref:b.booking_reference,name:b.customer_name,phone:b.customer_phone||"",email:b.customer_email||"",service:b.service_name,startsAt:b.starts_at,duration:+b.duration_minutes,partySize:+b.party_size,amount:+b.amount,deposit:+b.deposit,status:b.status,notes:b.notes||""}));
+ data.events=(q[13].data||[]).map(e=>({id:e.id,type:e.event_type,entity:e.entity_type,summary:e.summary,metadata:e.metadata||{},at:e.occurred_at}));
  renderOverview();if(currentPage!=="overview")renderSection();
 }
 function creditPaid(saleId){return data.customerPayments.filter(p=>p.saleId===saleId).reduce((n,p)=>n+p.amount,0);}
@@ -139,12 +141,18 @@ function renderOverview(){
  $("salesEmpty").classList.toggle("hidden",data.sales.length>0);
  const stock=$("stockSummary");stock.innerHTML="";
  [{label:"In stock",count:data.products.filter(p=>p.stock>p.threshold).length,cls:""},{label:"Low stock",count:lowStock().filter(p=>p.stock>0).length,cls:"warning"},{label:"Out of stock",count:data.products.filter(p=>p.stock===0).length,cls:"danger"}].forEach(g=>{const row=document.createElement("div");row.innerHTML='<div class="stock-line-head"><span>'+g.label+'</span><strong>'+g.count+' products</strong></div><div class="progress"><span class="'+g.cls+'" style="width:'+(data.products.length?Math.max(3,g.count/data.products.length*100):0)+'%"></span></div>';stock.appendChild(row);});
- drawChart();
+ drawChart();renderActivityFeed();
  if(activeRole==="cashier"){
   $("totalProducts").textContent="—";$("totalExpenses").textContent="—";$("lowStockText").textContent="—";
   $("stockSummary").innerHTML='<p class="muted">Inventory details are restricted to inventory staff.</p>';
   $("stockSummary").parentElement.classList.add("hidden");
  }else{$("stockSummary").parentElement.classList.remove("hidden");}
+}
+function renderActivityFeed(){
+ const host=$("businessActivityFeed");if(!host)return;
+ const events=data.events||[];
+ if(!events.length){host.innerHTML='<div class="empty-state">Your business activity will appear here automatically as sales, stock movements, payments, bookings and staff actions are processed.</div>';return;}
+ host.innerHTML='<div class="activity-feed">'+events.map(e=>{const when=new Date(e.at);const time=when.toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});const label=String(e.type||"activity").split(".").map(x=>x.replaceAll("_"," ")).join(" · ");return '<div class="activity-row"><span class="activity-dot"></span><div class="activity-copy"><strong>'+esc(e.summary)+'</strong><small>'+esc(label)+' · '+esc(time)+'</small></div></div>';}).join("")+'</div>';
 }
 const industryModules={retail:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","qr"],restaurant:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","bookings","reminders","qr"],hotel:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","bookings","reminders","qr"],mall:["overview","sales","inventory","customers","expenses","purchases","suppliers","reports","team","attendance","qr"],salon:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","bookings","reminders","qr"],services:["overview","sales","customers","credit","expenses","reports","team","attendance","bookings","reminders","qr"],mixed:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","bookings","reminders","qr"],other:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","bookings","reminders","qr"]};
 function modulesForIndustry(type,activities=[]){const base=[...(industryModules[type]||industryModules.other)];if(activities.includes("appointments")||activities.includes("rentals")||activities.includes("events")){if(!base.includes("bookings"))base.push("bookings");if(!base.includes("reminders"))base.push("reminders");}if(activities.includes("online_sales")||activities.includes("delivery"))if(!base.includes("qr"))base.push("qr");return [...new Set(base)];}
