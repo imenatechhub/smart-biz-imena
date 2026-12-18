@@ -14,6 +14,8 @@ Smart Biz is a business operating workspace for small and medium-sized businesse
 - Account registration and sign-in with Supabase Auth
 - Business workspaces and employee membership
 - Role-based access for owners, managers, cashiers, inventory staff and staff
+- Multi-item sales checkout with product selection, quantity and unit-price controls
+- Fixed-amount sale discounts with subtotal and final total calculations
 - Sales recording with payment method and customer association
 - Automatic stock deduction when a sale matches an inventory product
 - Stock movement records for sales
@@ -22,12 +24,12 @@ Smart Biz is a business operating workspace for small and medium-sized businesse
 - Customer records
 - Expense records
 - Basic sales and expense reporting
-- Printable sales receipts with customer, payment, date and business details
+- Printable itemized sales receipts with customer, payment, date, subtotal, discount and final total
 - CSV export of sales and expenses
 
 ## Sales and inventory workflow
 
-For a stock item, select the product in the sale form. Smart Biz fills its name and suggested selling total. When the sale is saved, the database validates available stock, records the sale and sale item, deducts the quantity, and writes a stock movement in the same database operation.
+For each stock item, select the product, enter a quantity and add it to the cart. Multiple products and custom services can be included in one transaction. A fixed RWF discount can be applied to the subtotal. When the sale is saved, the database validates combined stock requirements, locks product rows, records the sale header and all sale items, deducts each product quantity and writes stock movements in one database transaction.
 
 Cashiers can read the product information needed to record sales, but cannot open the inventory-management screen. Product purchase costs are not exposed through the cashier product query.
 
@@ -43,7 +45,7 @@ The current application is a static web app and does not require a paid build se
 
 ## Planned development roadmap
 
-1. Add richer sales carts, discounts and split payments.
+1. Add split payments and improved payment reconciliation.
 2. Add stock history screens and supplier/purchase records.
 3. Add customer balances, credit tracking and payment follow-up.
 4. Expand expenses, profit summaries and date-filtered reports.
