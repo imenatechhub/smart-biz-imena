@@ -37,7 +37,15 @@
       <p>This is the business workspace your account will manage.</p>
       <form id="businessForm" class="auth-form">
         <label>Business name<input id="businessName" required minlength="2" maxlength="120" placeholder="e.g. Kigali Fresh Mart"></label>
-        <label>Business type<input id="businessType" placeholder="e.g. Retail, restaurant, salon"></label>
+        <label>What kind of business is this?
+          <select id="businessType" required>
+            <option value="">Choose your business type</option><option value="retail">Retail shop / Supermarket</option><option value="restaurant">Restaurant / Café</option><option value="hotel">Hotel / Guest house</option><option value="mall">Shopping mall / Commercial property</option><option value="salon">Salon / Spa</option><option value="services">Professional services</option><option value="mixed">Mixed / Multiple business activities</option><option value="other">Other</option>
+          </select>
+        </label>
+        <fieldset class="setup-options"><legend>Other activities (optional)</legend>
+          <label><input type="checkbox" name="business_activity" value="online_sales"> Online sales</label><label><input type="checkbox" name="business_activity" value="delivery"> Delivery services</label><label><input type="checkbox" name="business_activity" value="appointments"> Appointments and reservations</label><label><input type="checkbox" name="business_activity" value="multiple_branches"> Multiple branches</label><label><input type="checkbox" name="business_activity" value="wholesale"> Wholesale operations</label><label><input type="checkbox" name="business_activity" value="rentals"> Rental services</label><label><input type="checkbox" name="business_activity" value="events"> Events and entertainment</label>
+        </fieldset>
+        <label>Automation preference<select id="automationLevel"><option value="maximum">Maximum automation — staff mainly supervise</option><option value="assisted" selected>Assisted automation — staff confirm important actions</option></select></label>
         <label>Phone number<input id="businessPhone" type="tel" placeholder="+250..."></label>
         <label>Business address<input id="businessAddress" placeholder="City, district or street"></label>
         <button class="button button-primary" type="submit">Create my workspace</button>
