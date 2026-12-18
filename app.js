@@ -4,7 +4,7 @@ const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let saleCart=[];
-let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[]};
+let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[],attendance:[]};
 const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
 const total=a=>a.reduce((s,x)=>s+Number(x.amount||0),0);
@@ -66,7 +66,7 @@ async function startWorkspace(user){
  if(!b.data?.length){showSetup();return;}
  activeBusiness=b.data[0];
  activeRole=m.data.find(x=>x.business_id===activeBusiness.id)?.role||"staff";
- const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","purchases","suppliers"],manager:["overview","sales","inventory","customers","credit","expenses","reports","purchases","suppliers"],cashier:["overview","sales","customers","credit"],inventory:["overview","inventory","purchases","suppliers"],staff:["overview"]};
+ const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers"],cashier:["overview","sales","customers","credit","attendance"],inventory:["overview","inventory","purchases","suppliers","attendance"],staff:["overview","attendance"]};
  const allowedPages=rolePages[activeRole]||["overview"];
  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("hidden",!allowedPages.includes(b.dataset.page)));
  if(!allowedPages.includes(currentPage))currentPage="overview";
@@ -93,7 +93,8 @@ async function loadData(){
   canSeeSales?db.from("sale_items").select("*").eq("business_id",id):Promise.resolve(empty),
   canSeePurchases?db.from("suppliers").select("*").eq("business_id",id).order("name"):Promise.resolve(empty),
   canSeePurchases?db.from("purchases").select("*,suppliers(name),purchase_items(item_name,quantity,unit_cost)").eq("business_id",id).order("purchased_at",{ascending:false}):Promise.resolve(empty),
-  canSeeCredit?db.from("customer_payments").select("*").eq("business_id",id).order("received_at",{ascending:false}):Promise.resolve(empty)
+  canSeeCredit?db.from("customer_payments").select("*").eq("business_id",id).order("received_at",{ascending:false}):Promise.resolve(empty),
+  db.from("staff_attendance").select("*").eq("business_id",id).order("check_in",{ascending:false}).limit(150)
  ]);
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];data.saleItems=items.map(i=>({saleId:i.sale_id,productId:i.product_id,name:i.item_name,quantity:+i.quantity,unitPrice:+i.unit_price,lineTotal:+i.line_total}));
@@ -104,6 +105,7 @@ async function loadData(){
  data.suppliers=(q[5].data||[]).map(s=>({id:s.id,name:s.name,phone:s.phone||"",email:s.email||"",address:s.address||""}));
  data.purchases=(q[6].data||[]).map(p=>({id:p.id,ref:p.reference,date:p.purchased_at,supplier:p.suppliers?.name||"—",amount:+p.subtotal,items:(p.purchase_items||[]).map(i=>i.item_name+" × "+i.quantity).join(", ")}));
  data.customerPayments=(q[7].data||[]).map(p=>({id:p.id,saleId:p.sale_id,customerId:p.customer_id,amount:+p.amount,method:p.payment_method,reference:p.reference||"",date:p.received_at}));
+ data.attendance=(q[8].data||[]).map(a=>({id:a.id,userId:a.user_id,checkIn:a.check_in,checkOut:a.check_out,notes:a.notes||""}));
  renderOverview();if(currentPage!=="overview")renderSection();
 }
 function creditPaid(saleId){return data.customerPayments.filter(p=>p.saleId===saleId).reduce((n,p)=>n+p.amount,0);}
@@ -133,7 +135,7 @@ function renderOverview(){
   $("stockSummary").parentElement.classList.add("hidden");
  }else{$("stockSummary").parentElement.classList.remove("hidden");}
 }
-const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."]};
+const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."],attendance:["Staff attendance","Check in and out, and review attendance records."]};
 function navigate(page){
  const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","purchases","suppliers"],manager:["overview","sales","inventory","customers","credit","expenses","reports","purchases","suppliers"],cashier:["overview","sales","customers","credit"],inventory:["overview","inventory","purchases","suppliers"],staff:["overview"]};
  if(!(rolePages[activeRole]||["overview"]).includes(page)){toast("Your employee role does not have access to this section.");return;}
@@ -191,8 +193,26 @@ function renderReports(c){
  $("reportPeriod").addEventListener("change",()=>renderReports(c));
 }
 
+function renderAttendance(c=$("sectionContent")){
+ const own=data.attendance.filter(a=>a.userId===sessionUser.id);
+ const open=own.find(a=>!a.checkOut);
+ const canViewAll=["owner","manager"].includes(activeRole);
+ const rows=(canViewAll?data.attendance:own).map(a=>'<tr><td>'+esc(a.userId===sessionUser.id?"You":a.userId.slice(0,8)+"…")+'</td><td>'+dateText(a.checkIn)+'</td><td>'+new Date(a.checkIn).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})+'</td><td>'+(a.checkOut?new Date(a.checkOut).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}):'<span class="status low">On shift</span>')+'</td><td>'+(a.checkOut?Math.max(0,Math.round((new Date(a.checkOut)-new Date(a.checkIn))/60000))+" min":"—")+'</td></tr>').join("");
+ $("sectionTitle").textContent="Staff attendance";$("sectionDescription").textContent="Record your working hours and review attendance.";
+ $("sectionAddBtn").classList.add("hidden");
+ c.innerHTML='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Your attendance</div><div class="metric-value">'+(open?"On shift":"Off shift")+'</div><div class="metric-foot">'+(open?"Checked in at "+new Date(open.checkIn).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}):"You have not checked in yet")+'</div></article><article class="metric-card"><div class="metric-top">Your recorded shifts</div><div class="metric-value">'+own.length+'</div><div class="metric-foot">Attendance records</div></article></div><div style="display:flex;gap:10px;flex-wrap:wrap;margin:18px 0"><button class="button button-primary" id="attendanceAction">'+(open?"Check out":"Check in")+'</button></div><h3 style="margin:18px 0 10px">'+(canViewAll?"Team attendance history":"Your attendance history")+'</h3>'+(rows?'<div class="table-scroll"><table><thead><tr><th>EMPLOYEE</th><th>DATE</th><th>CHECK IN</th><th>CHECK OUT</th><th>DURATION</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="empty-box">No attendance records yet. Check in to start your first shift.</div>');
+ $("attendanceAction").addEventListener("click",async()=>{
+  const btn=$("attendanceAction");btn.disabled=true;
+  try{
+   if(open){const r=await db.from("staff_attendance").update({check_out:new Date().toISOString()}).eq("id",open.id).eq("user_id",sessionUser.id).is("check_out",null).select("id");if(r.error)throw r.error;if(!r.data?.length)throw new Error("This shift was already closed. Refresh and try again.");}
+   else{const r=await db.from("staff_attendance").insert({business_id:activeBusiness.id,user_id:sessionUser.id}).select("id");if(r.error)throw r.error;}
+   await loadData();toast(open?"You have checked out successfully.":"You have checked in successfully.");
+  }catch(err){toast(err.message||"Attendance could not be saved.");}finally{btn.disabled=false;}
+ });
+}
 function renderSection(){
  if(currentPage==="team"){renderTeam();return;}
+ if(currentPage==="attendance"){renderAttendance();return;}
  const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments"};
  const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history."};
  $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports");$("sectionAddBtn").textContent=currentPage==="purchases"?"＋ Record purchase":currentPage==="suppliers"?"＋ Add supplier":currentPage==="credit"?"＋ Record payment":"＋ Add new";
