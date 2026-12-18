@@ -23,3 +23,22 @@
 .auth-toggle{border:0;background:none;padding:0;color:#d97728;font:700 11px "DM Sans";cursor:pointer;margin-top:8px}
 .auth-note{display:block;color:#a0aaba;font-size:10px;line-height:1.5;margin-top:24px}
 @media(max-width:520px){.auth-card{padding:25px 21px}.auth-card h1{font-size:22px}}
+
+
+/* Keep the workspace navigation usable when the menu is taller than the screen. */
+.sidebar{overflow:hidden}
+.nav-list{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;
+  align-content:start;
+  padding-right:4px;
+  scrollbar-width:thin;
+  scrollbar-color:#52617b transparent;
+}
+.nav-list::-webkit-scrollbar{width:5px}
+.nav-list::-webkit-scrollbar-track{background:transparent}
+.nav-list::-webkit-scrollbar-thumb{background:#52617b;border-radius:8px}
+.nav-list .nav-item{flex-shrink:0}
