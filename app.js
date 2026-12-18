@@ -4,7 +4,7 @@ const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let saleCart=[];
-let data={products:[],sales:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[]};
+let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[]};
 const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
 const total=a=>a.reduce((s,x)=>s+Number(x.amount||0),0);
@@ -86,7 +86,7 @@ async function loadData(){
  const canSeeCredit=["owner","manager","cashier"].includes(activeRole);
  const empty={data:[],error:null};
  const q=await Promise.all([
-  canSeeProducts?(activeRole==="cashier"?db.rpc("get_sale_catalog",{p_business_id:id}):db.from("products").select("id,name,category,selling_price,stock_quantity,low_stock_threshold,is_active").eq("business_id",id).eq("is_active",true).order("name")):Promise.resolve(empty),
+  canSeeProducts?(activeRole==="cashier"?db.rpc("get_sale_catalog",{p_business_id:id}):db.from("products").select("id,name,category,selling_price,purchase_price,stock_quantity,low_stock_threshold,is_active").eq("business_id",id).eq("is_active",true).order("name")):Promise.resolve(empty),
   canSeeSales?db.from("sales").select("*").eq("business_id",id).order("sold_at",{ascending:false}):Promise.resolve(empty),
   canSeeCustomers?db.from("customers").select("*").eq("business_id",id).order("name"):Promise.resolve(empty),
   canSeeExpenses?db.from("expenses").select("*").eq("business_id",id).order("expense_date",{ascending:false}):Promise.resolve(empty),
@@ -96,8 +96,8 @@ async function loadData(){
   canSeeCredit?db.from("customer_payments").select("*").eq("business_id",id).order("received_at",{ascending:false}):Promise.resolve(empty)
  ]);
  for(const x of q)if(x.error)throw x.error;
- const items=q[4].data||[];
- data.products=(q[0].data||[]).map(p=>({id:p.id||p.product_id,name:p.name,category:p.category||"",price:+p.selling_price,stock:+p.stock_quantity,threshold:+p.low_stock_threshold}));
+ const items=q[4].data||[];data.saleItems=items.map(i=>({saleId:i.sale_id,productId:i.product_id,name:i.item_name,quantity:+i.quantity,unitPrice:+i.unit_price,lineTotal:+i.line_total}));
+ data.products=(q[0].data||[]).map(p=>({id:p.id||p.product_id,name:p.name,category:p.category||"",price:+p.selling_price,cost:+(p.purchase_price||0),stock:+p.stock_quantity,threshold:+p.low_stock_threshold}));
  data.sales=(q[1].data||[]).map(s=>({id:s.id,ref:s.receipt_number,date:s.sold_at,customerId:s.customer_id,item:items.filter(i=>i.sale_id===s.id).map(i=>i.item_name+" × "+i.quantity).join(", ")||"Sale",subtotal:+s.subtotal,discount:+s.discount,amount:+s.total,payment:s.payment_method,status:s.payment_status}));
  data.customers=(q[2].data||[]).map(c=>({id:c.id,name:c.name,phone:c.phone||"",email:c.email||""}));
  data.expenses=(q[3].data||[]).map(e=>({id:e.id,date:e.expense_date,category:e.category||"",description:e.title,amount:+e.amount}));
@@ -161,13 +161,43 @@ function optionLabel(field,value){
  return value===""?"No option selected":esc(String(value).replaceAll("_"," "));
 }
 
+
+function renderReports(c){
+ const period=document.getElementById("reportPeriod")?.value||"month";
+ const start=new Date();start.setHours(0,0,0,0);
+ if(period==="7")start.setDate(start.getDate()-6);
+ else if(period==="month")start.setDate(1);
+ else if(period==="year")start.setMonth(0,1);
+ else if(period==="all")start.setTime(0);
+ const inPeriod=d=>period==="all"||new Date(d)>=start;
+ const sales=data.sales.filter(x=>inPeriod(x.date)),expenses=data.expenses.filter(x=>inPeriod(x.date));
+ const revenue=sales.reduce((n,x)=>n+x.amount,0),expenseTotal=expenses.reduce((n,x)=>n+x.amount,0);
+ const saleIds=new Set(sales.map(x=>x.id));
+ const cost=sales.reduce((n,s)=>n+data.saleItems.filter(i=>i.saleId===s.id&&i.productId).reduce((a,i)=>a+i.quantity*(data.products.find(p=>p.id===i.productId)?.cost||0),0),0);
+ const gross=revenue-cost,net=gross-expenseTotal;
+ const creditSales=data.sales.filter(x=>x.payment==="credit"&&x.customerId);
+ const due=creditSales.reduce((n,x)=>n+creditBalance(x),0);
+ const stockValue=data.products.reduce((n,p)=>n+p.stock*p.cost,0);
+ const fmt=n=>money(n),paymentMap={},expenseMap={},productMap={};
+ sales.forEach(x=>paymentMap[x.payment]=(paymentMap[x.payment]||0)+x.amount);
+ expenses.forEach(x=>expenseMap[x.category||"Uncategorised"]=(expenseMap[x.category||"Uncategorised"]||0)+x.amount);
+ data.saleItems.filter(i=>saleIds.has(i.saleId)).forEach(i=>productMap[i.name]=(productMap[i.name]||0)+i.quantity);
+ const list=(obj,qty)=>Object.entries(obj).sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td class="align-right">'+(qty?v.toLocaleString("en-US"):fmt(v))+'</td></tr>').join("");
+ c.innerHTML='<div class="data-toolbar"><label for="reportPeriod">Reporting period</label><select class="search-input" id="reportPeriod" style="max-width:190px"><option value="today" '+(period==="today"?"selected":"") +'>Today</option><option value="7" '+(period==="7"?"selected":"") +'>Last 7 days</option><option value="month" '+(period==="month"?"selected":"") +'>This month</option><option value="year" '+(period==="year"?"selected":"") +'>This year</option><option value="all" '+(period==="all"?"selected":"") +'>All time</option></select></div>'+
+ '<div class="metric-grid"><article class="metric-card"><div class="metric-top">Sales revenue</div><div class="metric-value">'+fmt(revenue)+'</div><div class="metric-foot">'+sales.length+' transactions</div></article><article class="metric-card"><div class="metric-top">Cost of goods (estimate)</div><div class="metric-value">'+fmt(cost)+'</div></article><article class="metric-card"><div class="metric-top">Gross profit (estimate)</div><div class="metric-value">'+fmt(gross)+'</div></article><article class="metric-card"><div class="metric-top">Expenses</div><div class="metric-value">'+fmt(expenseTotal)+'</div></article><article class="metric-card"><div class="metric-top">Net operating result (estimate)</div><div class="metric-value">'+fmt(net)+'</div></article><article class="metric-card"><div class="metric-top">Customer credit outstanding</div><div class="metric-value">'+fmt(due)+'</div></article></div>'+
+ '<div class="content-grid"><section class="panel"><div class="panel-heading"><div><h2>Sales by payment method</h2><p>Recorded sales in selected period</p></div></div><div class="table-scroll"><table><thead><tr><th>METHOD</th><th class="align-right">TOTAL</th></tr></thead><tbody>'+(Object.keys(paymentMap).length?list(paymentMap):'<tr><td colspan="2">No sales in this period.</td></tr>')+'</tbody></table></div></section><section class="panel"><div class="panel-heading"><div><h2>Expenses by category</h2><p>Spending in selected period</p></div></div><div class="table-scroll"><table><thead><tr><th>CATEGORY</th><th class="align-right">TOTAL</th></tr></thead><tbody>'+(Object.keys(expenseMap).length?list(expenseMap):'<tr><td colspan="2">No expenses in this period.</td></tr>')+'</tbody></table></div></section></div>'+
+ '<div class="content-grid"><section class="panel"><div class="panel-heading"><div><h2>Best-selling items</h2><p>Quantity sold in selected period</p></div></div><div class="table-scroll"><table><thead><tr><th>ITEM</th><th class="align-right">QUANTITY</th></tr></thead><tbody>'+(Object.keys(productMap).length?list(productMap,true):'<tr><td colspan="2">No items sold.</td></tr>')+'</tbody></table></div></section><section class="panel"><div class="panel-heading"><div><h2>Inventory snapshot</h2><p>Current stock position</p></div></div><div class="table-scroll"><table><tbody><tr><td>Products tracked</td><td class="align-right">'+data.products.length+'</td></tr><tr><td>Low / out of stock</td><td class="align-right">'+lowStock().length+'</td></tr><tr><td>Stock value at current purchase cost</td><td class="align-right">'+fmt(stockValue)+'</td></tr><tr><td>Outstanding customer credit</td><td class="align-right">'+fmt(due)+'</td></tr></tbody></table></div></section></div>'+
+ '<p style="color:#8994a6;font-size:11px">Profit is estimated using current product purchase prices. Custom services/items without a linked stock product are excluded from cost of goods. Inventory value uses current stock and purchase prices. Purchases are not counted again as expenses.</p>';
+ $("reportPeriod").addEventListener("change",()=>renderReports(c));
+}
+
 function renderSection(){
  if(currentPage==="team"){renderTeam();return;}
  const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments"};
  const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history."};
  $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports");$("sectionAddBtn").textContent=currentPage==="purchases"?"＋ Record purchase":currentPage==="suppliers"?"＋ Add supplier":currentPage==="credit"?"＋ Record payment":"＋ Add new";
  const c=$("sectionContent");
- if(currentPage==="reports"){c.innerHTML='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Revenue</div><div class="metric-value">'+money(total(data.sales))+'</div></article><article class="metric-card"><div class="metric-top">Expenses</div><div class="metric-value">'+money(total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Net (before other costs)</div><div class="metric-value">'+money(total(data.sales)-total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Transactions</div><div class="metric-value">'+data.sales.length+'</div></article></div><p style="color:#8994a6;font-size:11px">Figures are loaded from your online business records.</p>';return;}
+ if(currentPage==="reports"){renderReports(c);return;}
  let heads=[],rows=[];
  if(currentPage==="inventory"){heads=["PRODUCT","CATEGORY","PRICE","STOCK STATUS","QUANTITY","ACTIONS"];rows=data.products.map(p=>[esc(p.name),esc(p.category),money(p.price),p.stock<=p.threshold?'<span class="status low">Low stock</span>':'<span class="status">In stock</span>',p.stock,'<button class="text-button" data-stock-adjust="'+esc(p.id)+'">Adjust stock</button>']);}
  if(currentPage==="sales"){heads=["REFERENCE","DATE","ITEM","PAYMENT","AMOUNT","RECEIPT"];rows=data.sales.map(s=>[esc(s.ref),dateText(s.date),esc(s.item),esc(s.payment),money(s.amount),'<button class="text-button" data-receipt="'+esc(s.id)+'">Print receipt</button>']);}
