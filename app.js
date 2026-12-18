@@ -69,7 +69,7 @@ async function startWorkspace(user){
  if(!b.data?.length){showSetup();return;}
  activeBusiness=b.data[0];
  activeRole=m.data.find(x=>x.business_id===activeBusiness.id)?.role||"staff";
- const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","bookings","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","bookings","qr"],cashier:["overview","sales","customers","credit","attendance","bookings","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","qr"],staff:["overview","attendance","bookings","qr"]};
+ const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","bookings","reminders","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","bookings","reminders","qr"],cashier:["overview","sales","customers","credit","attendance","bookings","reminders","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","qr"],staff:["overview","attendance","bookings","reminders","qr"]};
  const allowedPages=rolePages[activeRole]||["overview"];
  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("hidden",!allowedPages.includes(b.dataset.page)));
  if(!allowedPages.includes(currentPage))currentPage="overview";
@@ -146,7 +146,7 @@ function renderOverview(){
   $("stockSummary").parentElement.classList.add("hidden");
  }else{$("stockSummary").parentElement.classList.remove("hidden");}
 }
-const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Add products, update selling prices, monitor stock levels and manage stock movements."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."],attendance:["Staff attendance","Check in and out, and review attendance records."],bookings:["Bookings & Reservations","Schedule appointments, reservations and customer visits."],qr:["QR & Smart Access","Manage reusable QR codes and customer orders."]};
+const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Add products, update selling prices, monitor stock levels and manage stock movements."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."],attendance:["Staff attendance","Check in and out, and review attendance records."],bookings:["Bookings & Reservations","Schedule appointments, reservations and customer visits."],reminders:["Reminders","Prepare customer reminders for upcoming bookings and unpaid balances."],qr:["QR & Smart Access","Manage reusable QR codes and customer orders."]};
 function navigate(page){
  const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","bookings","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","bookings","qr"],cashier:["overview","sales","customers","credit","attendance","bookings","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","qr"],staff:["overview","attendance","bookings","qr"]};
  if(!(rolePages[activeRole]||["overview"]).includes(page)){toast("Your employee role does not have access to this section.");return;}
@@ -289,6 +289,33 @@ function renderGuestMenu(){
 }
 
 
+
+function renderReminders(c=$("sectionContent")){
+ $("sectionTitle").textContent="Customer Reminders";
+ $("sectionDescription").textContent="Follow up on upcoming appointments and unpaid customer balances using ready-to-send WhatsApp messages.";
+ $("sectionAddBtn").classList.add("hidden");
+ const now=new Date(),limit=new Date(now.getTime()+7*86400000);
+ const upcoming=(data.bookings||[]).filter(b=>{const d=new Date(b.startsAt);return d>=now&&d<=limit&&!["cancelled","completed","no_show"].includes(b.status);}).sort((a,b)=>new Date(a.startsAt)-new Date(b.startsAt));
+ const credits=(data.sales||[]).filter(s=>s.payment==="credit"&&s.customerId&&creditBalance(s)>0);
+ const phoneLink=phone=>{let p=String(phone||"").replace(/\D/g,"");if(p.startsWith("0"))p="250"+p.slice(1);return p;};
+ const wa=(phone,message)=>{const p=phoneLink(phone);return p?'https://wa.me/'+p+'?text='+encodeURIComponent(message):"";};
+ const bookingRows=upcoming.map(b=>{
+  const date=new Date(b.startsAt).toLocaleString("en-GB",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  const msg="Hello "+b.name+", this is a reminder of your "+b.service+" booking on "+date+". Please contact us if you need to make any changes. Thank you.";
+  const link=wa(b.phone,msg);
+  return '<tr><td><strong>'+esc(b.name)+'</strong><div class="muted">'+esc(b.phone||"No phone number saved")+'</div></td><td>'+esc(b.service)+'</td><td>'+date+'</td><td>'+esc(b.status)+'</td><td>'+(link?'<a class="text-button" href="'+esc(link)+'" target="_blank" rel="noopener">Open WhatsApp</a>':'<span class="muted">Add phone number to booking</span>')+'</td></tr>';
+ }).join("");
+ const creditRows=credits.map(s=>{
+  const customer=data.customers.find(x=>x.id===s.customerId);
+  const name=customer?.name||"Customer",phone=customer?.phone||"";
+  const balance=creditBalance(s);
+  const msg="Hello "+name+", our records show an outstanding balance of "+money(balance)+" for sale "+s.ref+". Please contact us to arrange payment. Thank you.";
+  const link=wa(phone,msg);
+  return '<tr><td><strong>'+esc(name)+'</strong><div class="muted">'+esc(phone||"No phone number saved")+'</div></td><td>'+esc(s.ref)+'</td><td>'+money(balance)+'</td><td>'+dateText(s.date)+'</td><td>'+(link?'<a class="text-button" href="'+esc(link)+'" target="_blank" rel="noopener">Open WhatsApp</a>':'<span class="muted">Add customer phone number</span>')+'</td></tr>';
+ }).join("");
+ c.innerHTML='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Appointments in next 7 days</div><div class="metric-value">'+upcoming.length+'</div><div class="metric-foot">Ready for customer reminders</div></article><article class="metric-card"><div class="metric-top">Unpaid credit sales</div><div class="metric-value">'+credits.length+'</div><div class="metric-foot">Customers to follow up</div></article></div><section style="margin-top:24px"><h3>Upcoming booking reminders</h3><p class="muted">Appointments scheduled within the next seven days.</p>'+(bookingRows?'<div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>SERVICE</th><th>DATE & TIME</th><th>STATUS</th><th>MESSAGE</th></tr></thead><tbody>'+bookingRows+'</tbody></table></div>':'<div class="empty-box">No upcoming bookings need reminders right now.</div>')+'</section><section style="margin-top:28px"><h3>Customer balance follow-ups</h3><p class="muted">Outstanding credit balances. Review the amount before opening WhatsApp.</p>'+(creditRows?'<div class="table-scroll"><table><thead><tr><th>CUSTOMER</th><th>SALE</th><th>BALANCE DUE</th><th>SALE DATE</th><th>MESSAGE</th></tr></thead><tbody>'+creditRows+'</tbody></table></div>':'<div class="empty-box">No outstanding customer balances.</div>')+'</section><p class="muted" style="margin-top:16px">WhatsApp opens with a suggested message. You review and send it yourself; Smart Biz does not send messages automatically.</p>';
+}
+
 function renderBookings(c=$("sectionContent")){
  $("sectionTitle").textContent="Bookings & Reservations";
  $("sectionDescription").textContent="Create, schedule and manage customer appointments, room reservations and table bookings.";
@@ -311,9 +338,10 @@ function renderSection(){
  if(currentPage==="team"){renderTeam();return;}
  if(currentPage==="attendance"){renderAttendance();return;}
  if(currentPage==="bookings"){renderBookings();return;}
+ if(currentPage==="reminders"){renderReminders();return;}
  if(currentPage==="qr"){renderQrPage();return;}
- const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments",bookings:"Bookings & Reservations",qr:"QR & Smart Access Centre"};
- const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history.",bookings:"Create and manage appointments, reservations and customer visits.",qr:"Manage reusable QR codes for your whole business, plus table ordering and live orders."};
+ const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments",bookings:"Bookings & Reservations",reminders:"Customer reminders",qr:"QR & Smart Access Centre"};
+ const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history.",bookings:"Create and manage appointments, reservations and customer visits.",reminders:"Prepare WhatsApp messages for upcoming appointments and outstanding customer balances.",qr:"Manage reusable QR codes for your whole business, plus table ordering and live orders."};
  $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports"||currentPage==="qr"&&!["owner","manager"].includes(activeRole));$("sectionAddBtn").textContent=currentPage==="purchases"?"＋ Record purchase":currentPage==="suppliers"?"＋ Add supplier":currentPage==="credit"?"＋ Record payment":currentPage==="qr"?"＋ Create QR code":"＋ Add new";
  const c=$("sectionContent");
  if(currentPage==="reports"){renderReports(c);return;}
@@ -327,6 +355,7 @@ function renderSection(){
  if(currentPage==="suppliers"){heads=["SUPPLIER","PHONE","EMAIL","ADDRESS"];rows=data.suppliers.map(x=>[esc(x.name),esc(x.phone),esc(x.email),esc(x.address)]);}
  if(currentPage==="credit"){renderCreditPage(c);return;}
  if(currentPage==="bookings"){renderBookings(c);return;}
+ if(currentPage==="reminders"){renderReminders(c);return;}
  c.innerHTML='<div class="data-toolbar"><input class="search-input" id="tableSearch" placeholder="Search records..." /></div>'+(rows.length?'<div class="table-scroll"><table><thead><tr>'+heads.map(h=>"<th>"+h+"</th>").join("")+'</tr></thead><tbody>'+rows.map(r=>"<tr>"+r.map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>":'<div class="empty-box"><strong>No records yet</strong>Your saved records will appear here when you add them.</div>');
  c.querySelectorAll("[data-receipt]").forEach(b=>b.addEventListener("click",()=>printReceipt(b.dataset.receipt)));
  c.querySelectorAll("[data-stock-adjust]").forEach(b=>b.addEventListener("click",()=>{openModal("stock_adjustment");$("f_stock_product").value=b.dataset.stockAdjust;}));
