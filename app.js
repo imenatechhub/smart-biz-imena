@@ -8,6 +8,14 @@ const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
 const total=a=>a.reduce((s,x)=>s+Number(x.amount||0),0);
 const dateText=v=>v?new Date(v).toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"}):"—";
+function printReceipt(saleId){
+ const sale=data.sales.find(s=>s.id===saleId);if(!sale)return;
+ const customer=data.customers.find(x=>x.id===sale.customerId);
+ const w=window.open("","_blank","width=420,height=700");
+ if(!w){toast("Please allow pop-ups to print receipts.");return;}
+ const html='<!doctype html><html><head><meta charset="utf-8"><title>Receipt '+esc(sale.ref)+'</title><style>body{font:14px Arial,sans-serif;color:#172641;padding:28px;max-width:360px;margin:auto}.brand{text-align:center;border-bottom:1px dashed #aab3c1;padding-bottom:18px}.brand strong{font-size:22px}.brand small{display:block;color:#66748a;margin-top:4px}.business{text-align:center;margin:18px 0}.muted{color:#66748a;font-size:12px}.line{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #edf0f4}.total{font-size:19px;font-weight:bold;border-top:2px solid #172641;margin-top:10px;padding-top:14px}.thanks{text-align:center;margin-top:28px;font-size:12px;color:#66748a}@media print{body{padding:8px}}</style></head><body><header class="brand"><strong>SMART BIZ</strong><small>by IMENA Tech Hub</small></header><section class="business"><strong>'+esc(activeBusiness.name)+'</strong><div class="muted">Sales receipt</div></section><div class="line"><span>Receipt</span><strong>'+esc(sale.ref)+'</strong></div><div class="line"><span>Date</span><span>'+esc(dateText(sale.date))+'</span></div><div class="line"><span>Customer</span><span>'+esc(customer?.name||"Walk-in customer")+'</span></div><div class="line"><span>Item</span><span>'+esc(sale.item)+'</span></div><div class="line"><span>Payment</span><span>'+esc(String(sale.payment).replaceAll("_"," "))+'</span></div><div class="line total"><span>Total</span><span>'+esc(money(sale.amount))+'</span></div><p class="thanks">Thank you for your business.<br>Smarter Business. Simpler Operations.</p></body></html>';
+ w.document.open();w.document.write(html);w.document.close();w.onload=()=>{w.focus();w.print();};
+}
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const msg=(id,s,ok=false)=>{const e=$(id);if(e){e.textContent=s;e.style.color=ok?"#21835f":"#b45309";}};
 const toast=s=>{const e=$("toast");e.textContent=s;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),2800);};
@@ -84,7 +92,7 @@ async function loadData(){
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];
  data.products=(q[0].data||[]).map(p=>({id:p.id,name:p.name,category:p.category||"",price:+p.selling_price,stock:+p.stock_quantity,threshold:+p.low_stock_threshold}));
- data.sales=(q[1].data||[]).map(s=>({id:s.id,ref:s.receipt_number,date:s.sold_at,item:items.filter(i=>i.sale_id===s.id).map(i=>i.item_name+" × "+i.quantity).join(", ")||"Sale",amount:+s.total,payment:s.payment_method}));
+ data.sales=(q[1].data||[]).map(s=>({id:s.id,ref:s.receipt_number,date:s.sold_at,customerId:s.customer_id,item:items.filter(i=>i.sale_id===s.id).map(i=>i.item_name+" × "+i.quantity).join(", ")||"Sale",amount:+s.total,payment:s.payment_method}));
  data.customers=(q[2].data||[]).map(c=>({id:c.id,name:c.name,phone:c.phone||"",email:c.email||""}));
  data.expenses=(q[3].data||[]).map(e=>({id:e.id,date:e.expense_date,category:e.category||"",description:e.title,amount:+e.amount}));
  renderOverview();if(currentPage!=="overview")renderSection();
@@ -132,10 +140,11 @@ function renderSection(){
  if(currentPage==="reports"){c.innerHTML='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Revenue</div><div class="metric-value">'+money(total(data.sales))+'</div></article><article class="metric-card"><div class="metric-top">Expenses</div><div class="metric-value">'+money(total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Net (before other costs)</div><div class="metric-value">'+money(total(data.sales)-total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Transactions</div><div class="metric-value">'+data.sales.length+'</div></article></div><p style="color:#8994a6;font-size:11px">Figures are loaded from your online business records.</p>';return;}
  let heads=[],rows=[];
  if(currentPage==="inventory"){heads=["PRODUCT","CATEGORY","PRICE","STOCK STATUS","QUANTITY"];rows=data.products.map(p=>[esc(p.name),esc(p.category),money(p.price),p.stock<=p.threshold?'<span class="status low">Low stock</span>':'<span class="status">In stock</span>',p.stock]);}
- if(currentPage==="sales"){heads=["REFERENCE","DATE","ITEM","PAYMENT","AMOUNT"];rows=data.sales.map(s=>[esc(s.ref),dateText(s.date),esc(s.item),esc(s.payment),money(s.amount)]);}
+ if(currentPage==="sales"){heads=["REFERENCE","DATE","ITEM","PAYMENT","AMOUNT","RECEIPT"];rows=data.sales.map(s=>[esc(s.ref),dateText(s.date),esc(s.item),esc(s.payment),money(s.amount),'<button class="text-button" data-receipt="'+esc(s.id)+'">Print receipt</button>']);}
  if(currentPage==="customers"){heads=["NAME","PHONE","EMAIL"];rows=data.customers.map(x=>[esc(x.name),esc(x.phone),esc(x.email)]);}
  if(currentPage==="expenses"){heads=["DATE","CATEGORY","DESCRIPTION","AMOUNT"];rows=data.expenses.map(x=>[dateText(x.date),esc(x.category),esc(x.description),money(x.amount)]);}
  c.innerHTML='<div class="data-toolbar"><input class="search-input" id="tableSearch" placeholder="Search records..." /></div>'+(rows.length?'<div class="table-scroll"><table><thead><tr>'+heads.map(h=>"<th>"+h+"</th>").join("")+'</tr></thead><tbody>'+rows.map(r=>"<tr>"+r.map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>":'<div class="empty-box"><strong>No records yet</strong>Your saved records will appear here when you add them.</div>');
+ c.querySelectorAll("[data-receipt]").forEach(b=>b.addEventListener("click",()=>printReceipt(b.dataset.receipt)));
  const search=$("tableSearch");if(search)search.addEventListener("input",()=>{const q=search.value.toLowerCase();c.querySelectorAll("tbody tr").forEach(tr=>tr.classList.toggle("hidden",!tr.textContent.toLowerCase().includes(q)));});
 }
 function openModal(type){
