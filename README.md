@@ -22,6 +22,7 @@ Smart Biz is a business operating workspace for small and medium-sized businesse
 - Customer records
 - Expense records
 - Basic sales and expense reporting
+- Printable sales receipts with customer, payment, date and business details
 - CSV export of sales and expenses
 
 ## Sales and inventory workflow
@@ -42,8 +43,8 @@ The current application is a static web app and does not require a paid build se
 
 ## Planned development roadmap
 
-1. Complete and test the sales, inventory and receipt workflow.
-2. Improve product management, stock adjustments, purchases and stock history.
+1. Improve product management, stock adjustments, purchases and stock history.
+2. Add richer sales carts, discounts and split payments.
 3. Add customer balances, credit tracking and payment follow-up.
 4. Expand expenses, profit summaries and date-filtered reports.
 5. Improve staff invitations, permissions and audit history.
