@@ -4,9 +4,11 @@ const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let saleCart=[];
-let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[],attendance:[],qrTables:[],qrOrders:[],qrAssets:[],bookings:[]};
+let data={products:[],sales:[],saleItems:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[],attendance:[],qrTables:[],qrOrders:[],qrAssets:[],bookings:[],storeOrders:[]};
 const qrToken=new URLSearchParams(window.location.search).get("qr");
 const qrAssetToken=new URLSearchParams(window.location.search).get("qra");
+const publicStoreSlug=new URLSearchParams(window.location.search).get("store");
+let publicStoreData=null,publicStoreCart={},publicStoreRequestToken=null;
 let guestMenu=[],guestCart={},guestBusinessName="",guestTableName="",guestCustomerName="",guestOrderNotes="";
 const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
@@ -102,7 +104,9 @@ async function loadData(){
   db.from("qr_orders").select("*,qr_order_items(*)").eq("business_id",id).order("placed_at",{ascending:false}).limit(100),
   db.from("qr_assets").select("*").eq("business_id",id).order("created_at",{ascending:false}),
   db.from("bookings").select("*").eq("business_id",id).order("starts_at",{ascending:false}).limit(300),
-  db.from("business_events").select("id,event_type,entity_type,summary,metadata,occurred_at").eq("business_id",id).order("occurred_at",{ascending:false}).limit(12)
+  db.from("business_events").select("id,event_type,entity_type,summary,metadata,occurred_at").eq("business_id",id).order("occurred_at",{ascending:false}).limit(12),
+  db.from("public_store_orders").select("*").eq("business_id",id).order("created_at",{ascending:false}).limit(100),
+  db.from("public_store_order_items").select("*").eq("business_id",id).order("created_at")
  ]);
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];data.saleItems=items.map(i=>({saleId:i.sale_id,productId:i.product_id,name:i.item_name,quantity:+i.quantity,unitPrice:+i.unit_price,lineTotal:+i.line_total}));
@@ -119,6 +123,7 @@ async function loadData(){
  data.qrAssets=(q[11].data||[]).map(a=>({id:a.id,type:a.qr_type,label:a.label,content:a.content,description:a.description||"",active:a.is_active,token:a.public_token,scans:+a.scan_count||0,createdAt:a.created_at}));
  data.bookings=(q[12].data||[]).map(b=>({id:b.id,ref:b.booking_reference,name:b.customer_name,phone:b.customer_phone||"",email:b.customer_email||"",service:b.service_name,startsAt:b.starts_at,duration:+b.duration_minutes,partySize:+b.party_size,amount:+b.amount,deposit:+b.deposit,status:b.status,notes:b.notes||""}));
  data.events=(q[13].data||[]).map(e=>({id:e.id,type:e.event_type,entity:e.entity_type,summary:e.summary,metadata:e.metadata||{},at:e.occurred_at}));
+ data.storeOrders=(q[14].data||[]).map(o=>({...o,items:(q[15].data||[]).filter(i=>i.order_id===o.id)}));
  renderOverview();if(currentPage!=="overview")renderSection();
 }
 function creditPaid(saleId){return data.customerPayments.filter(p=>p.saleId===saleId).reduce((n,p)=>n+p.amount,0);}
@@ -251,6 +256,36 @@ function renderQrPage(c=$("sectionContent")){
  }).join("");
  const counts={all:assets.length+tables.length,payment:assets.filter(a=>a.type==="payment").length,product:assets.filter(a=>a.type==="product").length,access:assets.filter(a=>["attendance","checkin","booking","wifi"].includes(a.type)).length};
  c.innerHTML='<div class="metric-grid"><article class="metric-card"><div class="metric-top"><span>Saved QR codes</span><span class="metric-symbol blue">▦</span></div><div class="metric-value">'+counts.all+'</div><div class="metric-foot">Reusable codes in this workspace</div></article><article class="metric-card"><div class="metric-top"><span>Payment codes</span><span class="metric-symbol green">↗</span></div><div class="metric-value">'+counts.payment+'</div><div class="metric-foot">Payment links and instructions</div></article><article class="metric-card"><div class="metric-top"><span>Product codes</span><span class="metric-symbol orange">▣</span></div><div class="metric-value">'+counts.product+'</div><div class="metric-foot">Product information shortcuts</div></article><article class="metric-card"><div class="metric-top"><span>Access codes</span><span class="metric-symbol purple">⌁</span></div><div class="metric-value">'+counts.access+'</div><div class="metric-foot">Staff, check-in, bookings and Wi-Fi</div></article></div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:24px 0 10px"><div><div class="eyebrow">YOUR QR LIBRARY</div><h2 style="margin:4px 0">Business QR codes</h2><p class="muted">Create a code for a link, payment instruction, Wi-Fi connection or any text.</p></div>'+(["owner","manager"].includes(activeRole)?'<button class="button button-light" id="qrCreateInline">＋ Create QR code</button>':'')+'</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px">'+(assetCards||'<div class="empty-box">No saved QR codes yet. Create your first code above.</div>')+'</div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:28px 0 10px"><div><div class="eyebrow">TABLE ORDERING</div><h2 style="margin:4px 0">Table QR codes</h2><p class="muted">Customers scan a table code to open the menu and order.</p></div>'+(["owner","manager"].includes(activeRole)?'<button class="button button-light" id="qrAddTable">＋ Add table</button>':'')+'</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px">'+(tableCards||'<div class="empty-box">No ordering tables yet. Add a table to generate its QR menu link.</div>')+'</div><div class="eyebrow" style="margin-top:28px">LIVE CUSTOMER ORDERS</div>'+(orderCards||'<div class="empty-box">No open QR orders. New table orders will appear here.</div>')+'<h3 style="margin-top:24px">Recent completed orders</h3>'+(data.qrOrders.filter(o=>["served","cancelled"].includes(o.status)).slice(0,10).map(o=>'<div class="data-toolbar"><strong>'+esc(o.number)+'</strong> · '+esc(o.status)+' · '+money(qrOrderTotal(o))+(o.saleId?' · <span class="muted">Sale recorded</span>':'')+'</div>').join("")||'<div class="muted">No completed QR orders yet.</div>');
+
+ const canManageStore=["owner","manager"].includes(activeRole);
+ const storeSlug=activeBusiness.public_slug||"";
+ const storeUrl=storeSlug?location.origin+location.pathname+"?store="+encodeURIComponent(storeSlug):"";
+ const storeOrders=data.storeOrders||[];
+ const storeOrderMarkup=storeOrders.map(o=>{
+  const lines=(o.items||[]).map(i=>'<li>'+esc(i.item_name)+' × '+Number(i.quantity)+' — '+money(i.line_total)+'</li>').join("");
+  const canChange=["owner","manager","cashier"].includes(activeRole)&&!["completed","rejected","cancelled"].includes(o.status);
+  const next=o.status==="pending"?"accepted":o.status==="accepted"?"preparing":o.status==="preparing"?"ready":"completed";
+  return '<article class="panel" style="padding:16px;margin:12px 0"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><strong>'+esc(o.order_number)+'</strong><div class="muted">'+dateText(o.created_at)+' · '+esc(o.customer_name||"Guest")+(o.customer_phone?' · '+esc(o.customer_phone):"")+'</div></div><span class="status '+(o.status==="completed"?"":"low")+'">'+esc(o.status.toUpperCase())+'</span></div><ul style="padding-left:20px;margin:12px 0">'+lines+'</ul>'+(o.notes?'<p class="muted">Note: '+esc(o.notes)+'</p>':"")+'<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>'+money(o.subtotal)+'</strong><span class="muted">Payment: '+esc(o.payment_status)+'</span></div>'+(canChange?'<button class="button button-primary" style="margin-top:12px" data-store-status="'+esc(o.id)+'" data-next-status="'+next+'">'+(next==="accepted"?"Accept order":next==="preparing"?"Start preparing":next==="ready"?"Mark ready":"Complete order")+'</button><button class="text-button" style="margin-left:10px;color:#b45309" data-store-status="'+esc(o.id)+'" data-next-status="rejected">Reject</button>':"")+'</article>';
+ }).join("");
+ c.insertAdjacentHTML("beforeend",
+ '<section class="panel" style="padding:18px;margin-top:26px"><div class="eyebrow">CUSTOMER CONNECTION</div><h2 style="margin:5px 0">Your public storefront</h2><p class="muted">Give customers a link to browse your active products and send orders directly to this workspace.</p>'+
+ (canManageStore?
+ '<form id="storefrontSettings" class="form-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:14px"><label class="field">Store link name<input class="search-input" id="storeSlug" maxlength="60" pattern="[A-Za-z0-9-]+" placeholder="your-business-name" value="'+esc(storeSlug)+'" required></label><label class="field">Short business description<input class="search-input" id="storeDescription" maxlength="300" placeholder="What do you sell or offer?" value="'+esc(activeBusiness.public_description||"")+'"></label><label class="field" style="display:flex;align-items:center;gap:8px"><input id="storeEnabled" type="checkbox" '+(activeBusiness.public_store_enabled?"checked":"")+'> Make my storefront public</label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="button button-primary" type="submit">Save storefront</button>'+(storeUrl?'<button class="button button-light" type="button" id="copyStoreLink">Copy customer link</button>':"")+'</div></form>':
+ '<p class="muted">Storefront link: '+(storeUrl?'<a href="'+esc(storeUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(storeUrl)+'</a>':"Not configured")+'</p>')+
+ (activeBusiness.public_store_enabled&&storeUrl?'<div class="data-toolbar" style="margin-top:14px"><strong>Customer link:</strong> <a href="'+esc(storeUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(storeUrl)+'</a></div>':'<div class="empty-box" style="margin-top:14px">Your storefront is currently private. An owner or manager can enable it above.</div>')+
+ '</section><section style="margin-top:26px"><div class="eyebrow">CUSTOMER ORDERS</div><h2 style="margin:5px 0">Orders from your storefront</h2><p class="muted">Accept and process customer requests here. Orders do not reduce stock or count as sales until staff completes the transaction in the workspace.</p>'+(storeOrderMarkup||'<div class="empty-box">No online customer orders yet. Once your storefront is public, customer orders will appear here.</div>')+'</section>');
+ const settings=$("storefrontSettings");
+ if(settings)settings.addEventListener("submit",async e=>{
+  e.preventDefault();const btn=settings.querySelector('button[type="submit"]');btn.disabled=true;
+  const slug=$("storeSlug").value.trim().toLowerCase();
+  if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)){toast("Use letters, numbers and hyphens in the store link.");btn.disabled=false;return;}
+  const result=await db.from("businesses").update({public_slug:slug,public_description:$("storeDescription").value.trim()||null,public_store_enabled:$("storeEnabled").checked}).eq("id",activeBusiness.id).select("*").single();
+  if(result.error){toast(result.error.message);btn.disabled=false;return;}
+  activeBusiness={...activeBusiness,...result.data};renderQrPage(c);toast("Storefront settings saved.");
+ });
+ const copyStore=$("copyStoreLink");if(copyStore)copyStore.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(storeUrl);toast("Customer storefront link copied.");}catch(e){toast("Copy was blocked by the browser.");}});
+ c.querySelectorAll("[data-store-status]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;const r=await db.rpc("update_public_store_order_status",{p_business_id:activeBusiness.id,p_order_id:b.dataset.storeStatus,p_status:b.dataset.nextStatus});if(r.error){toast(r.error.message);b.disabled=false;return;}await loadData();renderQrPage(c);toast("Customer order updated.");}));
+
  if(window.QRCode){assets.forEach(a=>{const el=$("qra_"+a.id);if(el)new QRCode(el,{text:location.origin+location.pathname+"?qra="+a.token,width:156,height:156,colorDark:"#101d36",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.M});});tables.forEach(t=>{const el=$("qr_"+t.id);if(el&&t.active)new QRCode(el,{text:location.origin+'/?qr='+t.token,width:156,height:156,colorDark:"#101d36",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.M});});}
  c.querySelectorAll("[data-asset-copy]").forEach(b=>b.addEventListener("click",async()=>{const a=assets.find(x=>x.id===b.dataset.assetCopy);if(a){try{await navigator.clipboard.writeText(location.origin+location.pathname+"?qra="+a.token);toast("QR link copied.");}catch(e){toast("Browser blocked copying. Select the content from the saved code.");}}}));
  c.querySelectorAll("[data-asset-download]").forEach(b=>b.addEventListener("click",()=>{const el=$("qra_"+b.dataset.assetDownload);const canvas=el?.querySelector("canvas");const img=el?.querySelector("img");const url=canvas?.toDataURL("image/png")||img?.src;if(!url){toast("QR image is not ready yet.");return;}const a=document.createElement("a");a.href=url;a.download="smart-biz-qr-"+b.dataset.assetDownload+".png";a.click();}));
@@ -262,6 +297,36 @@ function renderQrPage(c=$("sectionContent")){
  c.querySelectorAll("[data-qr-status]").forEach(b=>b.addEventListener("click",async()=>{const r=await db.rpc("update_qr_order_status",{p_business_id:activeBusiness.id,p_order_id:b.dataset.order,p_status:b.dataset.qrStatus});if(r.error){toast(r.error.message);return;}await loadData();toast("Order updated.");}));
  c.querySelectorAll("[data-qr-complete]").forEach(b=>b.addEventListener("click",async()=>{const method=c.querySelector('[data-qr-payment="'+b.dataset.qrComplete+'"]').value;b.disabled=true;const r=await db.rpc("complete_qr_order",{p_business_id:activeBusiness.id,p_order_id:b.dataset.qrComplete,p_payment_method:method});if(r.error){toast(r.error.message);b.disabled=false;return;}await loadData();toast("Order completed. Sale and stock updated; receipt "+r.data?.[0]?.receipt_number);}));
 }
+
+async function startPublicStoreGuest(){
+ $("authScreen").classList.add("hidden");$("setupScreen").classList.add("hidden");$("appShell").classList.add("hidden");$("qrGuestScreen").classList.remove("hidden");
+ const host=$("qrGuestContent");host.innerHTML='<div class="empty-box">Loading business storefront…</div>';
+ try{
+  const r=await db.rpc("get_public_store",{p_slug:publicStoreSlug});if(r.error)throw r.error;
+  publicStoreData=r.data;if(!publicStoreData)throw new Error("This storefront is unavailable or has not been published.");
+  publicStoreData.products=publicStoreData.products||[];$("qrGuestBusiness").textContent=publicStoreData.business_name;
+  renderPublicStore();
+ }catch(err){host.innerHTML='<div class="empty-box"><strong>Storefront unavailable</strong><p>'+esc(err.message||"Please check the link and try again.")+'</p></div>';}
+}
+function renderPublicStore(){
+ const host=$("qrGuestContent");if(!publicStoreData)return;
+ const products=publicStoreData.products||[];
+ const cards=products.map(p=>{const qty=publicStoreCart[p.id]||0;return '<article class="metric-card" style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div style="min-width:0"><strong>'+esc(p.name)+'</strong>'+(p.category?'<div class="muted">'+esc(p.category)+'</div>':"")+(p.description?'<p class="muted" style="margin:5px 0">'+esc(p.description)+'</p>':"")+'<div style="margin-top:6px;font-weight:800">'+money(p.price)+'</div></div><div style="display:flex;gap:8px;align-items:center;flex-shrink:0"><button type="button" class="button button-light" data-store-minus="'+esc(p.id)+'">−</button><strong>'+qty+'</strong><button type="button" class="button button-primary" data-store-plus="'+esc(p.id)+'">＋</button></div></div></article>';}).join("");
+ const selected=products.filter(p=>(publicStoreCart[p.id]||0)>0);
+ const totalAmount=selected.reduce((sum,p)=>sum+Number(p.price)*publicStoreCart[p.id],0);
+ host.innerHTML='<div class="eyebrow">SMART BIZ CUSTOMER STOREFRONT</div><h1 style="font-size:28px;margin:8px 0">'+esc(publicStoreData.business_name)+'</h1>'+(publicStoreData.description?'<p class="muted">'+esc(publicStoreData.description)+'</p>':"")+(publicStoreData.address?'<p class="muted">⌖ '+esc(publicStoreData.address)+'</p>':"")+(publicStoreData.phone?'<p class="muted">☎ '+esc(publicStoreData.phone)+'</p>':"")+'<h2 style="margin:22px 0 10px">Browse products and services</h2>'+(cards||'<div class="empty-box">This business has not added public products or services yet.</div>')+'<section class="panel" style="padding:16px;margin-top:20px"><h2>Your request</h2>'+(selected.length?selected.map(p=>'<div class="data-toolbar">'+esc(p.name)+' × '+publicStoreCart[p.id]+' <strong style="float:right">'+money(Number(p.price)*publicStoreCart[p.id])+'</strong></div>').join(""):'<p class="muted">Add items above to start an order.</p>')+'<div style="display:flex;justify-content:space-between;font-size:18px;margin:14px 0"><strong>Estimated total</strong><strong>'+money(totalAmount)+'</strong></div><label class="field">Your name (optional)<input id="storeCustomerName" class="search-input" maxlength="100" placeholder="Your name"></label><label class="field">Phone number (recommended)<input id="storeCustomerPhone" class="search-input" maxlength="40" type="tel" placeholder="+250..."></label><label class="field">Note or special request (optional)<textarea id="storeCustomerNotes" class="search-input" maxlength="500" rows="2" placeholder="Any details for the business"></textarea></label><button type="button" class="button button-primary" id="submitStoreOrder" style="width:100%;margin-top:12px" '+(selected.length?"":"disabled")+'>Send order request</button><p class="muted" style="font-size:12px;margin-top:10px">This sends a request to the business. Payment is not processed here; the business will confirm availability and payment with you.</p></section><p class="muted" style="text-align:center;font-size:12px;margin-top:18px">Powered by Smart Biz · IMENA Tech Hub</p>';
+ host.querySelectorAll("[data-store-plus]").forEach(b=>b.addEventListener("click",()=>{publicStoreCart[b.dataset.storePlus]=(publicStoreCart[b.dataset.storePlus]||0)+1;renderPublicStore();}));
+ host.querySelectorAll("[data-store-minus]").forEach(b=>b.addEventListener("click",()=>{publicStoreCart[b.dataset.storeMinus]=Math.max(0,(publicStoreCart[b.dataset.storeMinus]||0)-1);renderPublicStore();}));
+ const submit=$("submitStoreOrder");if(submit)submit.addEventListener("click",async()=>{
+  submit.disabled=true;const items=products.filter(p=>(publicStoreCart[p.id]||0)>0).map(p=>({product_id:p.id,quantity:publicStoreCart[p.id]}));
+  if(!publicStoreRequestToken)publicStoreRequestToken=crypto.randomUUID();
+  const result=await db.rpc("submit_public_store_order",{p_slug:publicStoreSlug,p_request_token:publicStoreRequestToken,p_items:items,p_customer_name:$("storeCustomerName").value.trim()||null,p_customer_phone:$("storeCustomerPhone").value.trim()||null,p_notes:$("storeCustomerNotes").value.trim()||null});
+  if(result.error){host.querySelector("#submitStoreOrder").disabled=false;toast(result.error.message);return;}
+  const order=result.data?.[0];host.innerHTML='<div class="panel" style="padding:26px;text-align:center"><div class="eyebrow">REQUEST SENT</div><h2>Thank you!</h2><p>Your request has been sent to '+esc(publicStoreData.business_name)+'.</p><div style="font-size:25px;font-weight:800;margin:14px 0">'+esc(order?.order_number||"")+'</div><p class="muted">The business will review your request and contact you to confirm availability and payment. This is not a payment confirmation.</p><button class="button button-light" id="storeBackButton">Back to store</button></div>';
+  $("storeBackButton").addEventListener("click",()=>{publicStoreCart={};publicStoreRequestToken=null;renderPublicStore();});
+ });
+}
+
 async function startQrAssetGuest(){
  $("authScreen").classList.add("hidden");$("setupScreen").classList.add("hidden");$("appShell").classList.add("hidden");$("qrGuestScreen").classList.remove("hidden");
  const host=$("qrGuestContent");host.innerHTML='<div class="empty-box">Opening QR destination…</div>';
@@ -549,4 +614,4 @@ $("exportBtn").addEventListener("click",()=>{
  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"})),a=document.createElement("a");a.href=url;a.download="smart-biz-records.csv";a.click();URL.revokeObjectURL(url);
 });
 db.auth.onAuthStateChange((_event,session)=>{if(session?.user)setTimeout(()=>startWorkspace(session.user).catch(e=>msg("authMessage",e.message)),0);else{sessionUser=null;activeBusiness=null;showAuth();}});
-(async()=>{authModeSet("signin");if(qrAssetToken){await startQrAssetGuest();return;}if(qrToken){await startQrGuest();return;}const r=await db.auth.getSession();if(r.error){msg("authMessage",r.error.message);return;}if(r.data.session){try{await startWorkspace(r.data.session.user);}catch(e){showAuth();msg("authMessage",e.message||"Could not load workspace.");}}else showAuth();})();
+(async()=>{authModeSet("signin");if(publicStoreSlug){await startPublicStoreGuest();return;}if(qrAssetToken){await startQrAssetGuest();return;}if(qrToken){await startQrGuest();return;}const r=await db.auth.getSession();if(r.error){msg("authMessage",r.error.message);return;}if(r.data.session){try{await startWorkspace(r.data.session.user);}catch(e){showAuth();msg("authMessage",e.message||"Could not load workspace.");}}else showAuth();})();
