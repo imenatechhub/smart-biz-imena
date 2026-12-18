@@ -290,6 +290,10 @@ function renderGuestMenu(){
 
 
 function renderBookings(c=$("sectionContent")){
+ $("sectionTitle").textContent="Bookings & Reservations";
+ $("sectionDescription").textContent="Create, schedule and manage customer appointments, room reservations and table bookings.";
+ $("sectionAddBtn").classList.toggle("hidden",!["owner","manager","cashier","staff"].includes(activeRole));
+ $("sectionAddBtn").textContent="＋ Add booking";
  const all=data.bookings||[];
  const upcoming=all.filter(b=>new Date(b.startsAt)>=new Date()&&!["cancelled","completed","no_show"].includes(b.status));
  const pending=all.filter(b=>b.status==="pending");
