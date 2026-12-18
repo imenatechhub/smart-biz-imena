@@ -4,7 +4,7 @@ const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
 let saleCart=[];
-let data={products:[],sales:[],customers:[],expenses:[],suppliers:[],purchases:[]};
+let data={products:[],sales:[],customers:[],expenses:[],suppliers:[],purchases:[],customerPayments:[]};
 const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
 const total=a=>a.reduce((s,x)=>s+Number(x.amount||0),0);
@@ -66,7 +66,7 @@ async function startWorkspace(user){
  if(!b.data?.length){showSetup();return;}
  activeBusiness=b.data[0];
  activeRole=m.data.find(x=>x.business_id===activeBusiness.id)?.role||"staff";
- const rolePages={owner:["overview","sales","inventory","customers","expenses","reports","team","purchases","suppliers"],manager:["overview","sales","inventory","customers","expenses","reports","purchases","suppliers"],cashier:["overview","sales","customers"],inventory:["overview","inventory","purchases","suppliers"],staff:["overview"]};
+ const rolePages={owner:["overview","sales","inventory","customers","expenses","reports","team","purchases","suppliers","credit"],manager:["overview","sales","inventory","customers","expenses","reports","purchases","suppliers","credit"],cashier:["overview","sales","customers","credit"],inventory:["overview","inventory","purchases","suppliers"],staff:["overview"]};
  const allowedPages=rolePages[activeRole]||["overview"];
  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("hidden",!allowedPages.includes(b.dataset.page)));
  if(!allowedPages.includes(currentPage))currentPage="overview";
@@ -83,6 +83,7 @@ async function loadData(){
  const canSeeCustomers=["owner","manager","cashier"].includes(activeRole);
  const canSeeExpenses=["owner","manager"].includes(activeRole);
  const canSeePurchases=["owner","manager","inventory"].includes(activeRole);
+ const canSeeCredit=["owner","manager","cashier"].includes(activeRole);
  const empty={data:[],error:null};
  const q=await Promise.all([
   canSeeProducts?(activeRole==="cashier"?db.rpc("get_sale_catalog",{p_business_id:id}):db.from("products").select("id,name,category,selling_price,stock_quantity,low_stock_threshold,is_active").eq("business_id",id).eq("is_active",true).order("name")):Promise.resolve(empty),
@@ -91,18 +92,22 @@ async function loadData(){
   canSeeExpenses?db.from("expenses").select("*").eq("business_id",id).order("expense_date",{ascending:false}):Promise.resolve(empty),
   canSeeSales?db.from("sale_items").select("*").eq("business_id",id):Promise.resolve(empty),
   canSeePurchases?db.from("suppliers").select("*").eq("business_id",id).order("name"):Promise.resolve(empty),
-  canSeePurchases?db.from("purchases").select("*,suppliers(name),purchase_items(item_name,quantity,unit_cost)").eq("business_id",id).order("purchased_at",{ascending:false}):Promise.resolve(empty)
+  canSeePurchases?db.from("purchases").select("*,suppliers(name),purchase_items(item_name,quantity,unit_cost)").eq("business_id",id).order("purchased_at",{ascending:false}):Promise.resolve(empty),
+  canSeeCredit?db.from("customer_payments").select("*").eq("business_id",id).order("received_at",{ascending:false}):Promise.resolve(empty)
  ]);
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];
  data.products=(q[0].data||[]).map(p=>({id:p.id||p.product_id,name:p.name,category:p.category||"",price:+p.selling_price,stock:+p.stock_quantity,threshold:+p.low_stock_threshold}));
- data.sales=(q[1].data||[]).map(s=>({id:s.id,ref:s.receipt_number,date:s.sold_at,customerId:s.customer_id,item:items.filter(i=>i.sale_id===s.id).map(i=>i.item_name+" × "+i.quantity).join(", ")||"Sale",subtotal:+s.subtotal,discount:+s.discount,amount:+s.total,payment:s.payment_method}));
+ data.sales=(q[1].data||[]).map(s=>({id:s.id,ref:s.receipt_number,date:s.sold_at,customerId:s.customer_id,item:items.filter(i=>i.sale_id===s.id).map(i=>i.item_name+" × "+i.quantity).join(", ")||"Sale",subtotal:+s.subtotal,discount:+s.discount,amount:+s.total,payment:s.payment_method,status:s.payment_status}));
  data.customers=(q[2].data||[]).map(c=>({id:c.id,name:c.name,phone:c.phone||"",email:c.email||""}));
  data.expenses=(q[3].data||[]).map(e=>({id:e.id,date:e.expense_date,category:e.category||"",description:e.title,amount:+e.amount}));
  data.suppliers=(q[5].data||[]).map(s=>({id:s.id,name:s.name,phone:s.phone||"",email:s.email||"",address:s.address||""}));
  data.purchases=(q[6].data||[]).map(p=>({id:p.id,ref:p.reference,date:p.purchased_at,supplier:p.suppliers?.name||"—",amount:+p.subtotal,items:(p.purchase_items||[]).map(i=>i.item_name+" × "+i.quantity).join(", ")}));
+ data.customerPayments=(q[7].data||[]).map(p=>({id:p.id,saleId:p.sale_id,customerId:p.customer_id,amount:+p.amount,method:p.payment_method,reference:p.reference||"",date:p.received_at}));
  renderOverview();if(currentPage!=="overview")renderSection();
 }
+function creditPaid(saleId){return data.customerPayments.filter(p=>p.saleId===saleId).reduce((n,p)=>n+p.amount,0);}
+function creditBalance(sale){return Math.max(0,Number(sale.amount||0)-creditPaid(sale.id));}
 function lowStock(){return data.products.filter(p=>p.stock<=p.threshold);}
 function drawChart(){
  const chart=$("salesChart");if(!data.sales.length){chart.innerHTML='<div class="chart-empty">Your sales chart will appear here as you record transactions.</div>';return;}
@@ -128,7 +133,7 @@ function renderOverview(){
   $("stockSummary").parentElement.classList.add("hidden");
  }else{$("stockSummary").parentElement.classList.remove("hidden");}
 }
-const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."]};
+const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Manage products, prices and available stock."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."]};
 function navigate(page){
  const rolePages={owner:["overview","sales","inventory","customers","expenses","reports","team","purchases","suppliers"],manager:["overview","sales","inventory","customers","expenses","reports","purchases","suppliers"],cashier:["overview","sales","customers"],inventory:["overview","inventory","purchases","suppliers"],staff:["overview"]};
  if(!(rolePages[activeRole]||["overview"]).includes(page)){toast("Your employee role does not have access to this section.");return;}
@@ -139,8 +144,8 @@ function navigate(page){
 }
 function renderSection(){
  if(currentPage==="team"){renderTeam();return;}
- const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory"};
- const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from."};
+ const titles={sales:"Sales transactions",inventory:"Product inventory",customers:"Customer directory",expenses:"Expense records",reports:"Business summary",purchases:"Purchase history",suppliers:"Supplier directory",credit:"Customer credit and payments"};
+ const desc={sales:"Every sale recorded in this workspace.",inventory:"Manage products, prices and available stock.",customers:"Your saved customer directory.",expenses:"Track the costs of running your business.",reports:"Totals calculated from your saved business records.",team:"Invite employees and manage their workspace roles.",purchases:"Record supplier deliveries. Saved purchases automatically increase inventory.",suppliers:"Manage the businesses you buy products and supplies from.",credit:"Review unpaid credit sales, collect partial payments and see repayment history."};
  $("sectionTitle").textContent=titles[currentPage];$("sectionDescription").textContent=desc[currentPage];$("sectionAddBtn").classList.toggle("hidden",currentPage==="reports");$("sectionAddBtn").textContent=currentPage==="purchases"?"＋ Record purchase":currentPage==="suppliers"?"＋ Add supplier":"＋ Add new";
  const c=$("sectionContent");
  if(currentPage==="reports"){c.innerHTML='<div class="metric-grid"><article class="metric-card"><div class="metric-top">Revenue</div><div class="metric-value">'+money(total(data.sales))+'</div></article><article class="metric-card"><div class="metric-top">Expenses</div><div class="metric-value">'+money(total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Net (before other costs)</div><div class="metric-value">'+money(total(data.sales)-total(data.expenses))+'</div></article><article class="metric-card"><div class="metric-top">Transactions</div><div class="metric-value">'+data.sales.length+'</div></article></div><p style="color:#8994a6;font-size:11px">Figures are loaded from your online business records.</p>';return;}
