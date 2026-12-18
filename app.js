@@ -70,7 +70,7 @@ async function startWorkspace(user){
  activeBusiness=b.data[0];
  activeRole=m.data.find(x=>x.business_id===activeBusiness.id)?.role||"staff";
  const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","bookings","reminders","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","bookings","reminders","qr"],cashier:["overview","sales","customers","credit","attendance","bookings","reminders","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","qr"],staff:["overview","attendance","bookings","reminders","qr"]};
- const allowedPages=rolePages[activeRole]||["overview"];
+ const allowedPages=(rolePages[activeRole]||["overview"]).filter(moduleEnabled);
  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("hidden",!allowedPages.includes(b.dataset.page)));
  if(!allowedPages.includes(currentPage))currentPage="overview";
  $("appShell").classList.remove("hidden");$("authScreen").classList.add("hidden");$("setupScreen").classList.add("hidden");
@@ -146,10 +146,13 @@ function renderOverview(){
   $("stockSummary").parentElement.classList.add("hidden");
  }else{$("stockSummary").parentElement.classList.remove("hidden");}
 }
+const industryModules={retail:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","qr"],restaurant:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","bookings","reminders","qr"],hotel:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","bookings","reminders","qr"],mall:["overview","sales","inventory","customers","expenses","purchases","suppliers","reports","team","attendance","qr"],salon:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","bookings","reminders","qr"],services:["overview","sales","customers","credit","expenses","reports","team","attendance","bookings","reminders","qr"],mixed:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","bookings","reminders","qr"],other:["overview","sales","inventory","customers","credit","expenses","purchases","suppliers","reports","team","attendance","bookings","reminders","qr"]};
+function modulesForIndustry(type,activities=[]){const base=[...(industryModules[type]||industryModules.other)];if(activities.includes("appointments")||activities.includes("rentals")||activities.includes("events")){if(!base.includes("bookings"))base.push("bookings");if(!base.includes("reminders"))base.push("reminders");}if(activities.includes("online_sales")||activities.includes("delivery"))if(!base.includes("qr"))base.push("qr");return [...new Set(base)];}
+function moduleEnabled(page){const configured=activeBusiness?.enabled_modules;return !Array.isArray(configured)||configured.length===0||configured.includes(page);}
 const pages={overview:["Overview","Here’s what’s happening with your business today."],sales:["Sales","Track transactions and keep your sales records organized."],inventory:["Inventory","Add products, update selling prices, monitor stock levels and manage stock movements."],customers:["Customers","Keep useful customer details in one place."],expenses:["Expenses","Record and review your business spending."],reports:["Reports","A simple snapshot of your business performance."],team:["Team","Invite employees and manage their workspace roles."],purchases:["Purchases","Record supplier deliveries and automatically update stock."],suppliers:["Suppliers","Keep supplier contacts and purchasing details organized."],credit:["Customer credit","Track outstanding balances and record customer repayments."],attendance:["Staff attendance","Check in and out, and review attendance records."],bookings:["Bookings & Reservations","Schedule appointments, reservations and customer visits."],reminders:["Reminders","Prepare customer reminders for upcoming bookings and unpaid balances."],qr:["QR & Smart Access","Manage reusable QR codes and customer orders."]};
 function navigate(page){
  const rolePages={owner:["overview","sales","inventory","customers","credit","expenses","reports","team","attendance","purchases","suppliers","bookings","reminders","qr"],manager:["overview","sales","inventory","customers","credit","expenses","reports","attendance","purchases","suppliers","bookings","reminders","qr"],cashier:["overview","sales","customers","credit","attendance","bookings","reminders","qr"],inventory:["overview","inventory","purchases","suppliers","attendance","reminders","qr"],staff:["overview","attendance","bookings","reminders","qr"]};
- if(!(rolePages[activeRole]||["overview"]).includes(page)){toast("Your employee role does not have access to this section.");return;}
+ if(!(rolePages[activeRole]||["overview"]).includes(page)||!moduleEnabled(page)){toast("Your employee role does not have access to this section.");return;}
  currentPage=page;document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
  $("pageCrumb").textContent=pages[page][0];$("pageTitle").innerHTML=pages[page][0]+(page==="overview"?' <span class="wave">✦</span>':"");
  $("pageSubtitle").textContent=pages[page][1];$("overviewPage").classList.toggle("hidden",page!=="overview");$("genericPage").classList.toggle("hidden",page==="overview");
@@ -515,8 +518,16 @@ $("businessForm").addEventListener("submit",async e=>{
   if(auth.error)throw auth.error;
   if(!auth.data.user)throw new Error("Your sign-in session has expired. Please sign in again.");
   sessionUser=auth.data.user;
-  const r=await db.rpc("create_business_workspace",{p_name:$("businessName").value.trim(),p_business_type:$("businessType").value.trim()||null,p_phone:$("businessPhone").value.trim()||null,p_address:$("businessAddress").value.trim()||null});
+  const industry=$("businessType").value;
+  if(!industry)throw new Error("Choose the type of business so Smart Biz can prepare the right workspace.");
+  const activities=[...document.querySelectorAll('input[name="business_activity"]:checked')].map(x=>x.value);
+  const modules=modulesForIndustry(industry,activities);
+  const r=await db.rpc("create_business_workspace",{p_name:$("businessName").value.trim(),p_business_type:industry,p_phone:$("businessPhone").value.trim()||null,p_address:$("businessAddress").value.trim()||null});
   if(r.error)throw r.error;
+  const created=await db.from("businesses").select("id").eq("owner_user_id",auth.data.user.id).order("created_at",{ascending:false}).limit(1).single();
+  if(created.error)throw created.error;
+  const configResult=await db.from("businesses").update({industry_template:industry,business_activities:activities,enabled_modules:modules,automation_level:$("automationLevel").value,onboarding_completed:true}).eq("id",created.data.id);
+  if(configResult.error)throw configResult.error;
   await startWorkspace(auth.data.user);
   toast("Your business workspace is ready.");
  }catch(err){msg("setupMessage",err.message);}finally{btn.disabled=false;}
