@@ -2,46 +2,60 @@
 
 **Smarter Business. Simpler Operations.**
 
-Smart Biz is a business-management workspace being developed for small and medium-sized businesses, starting in Rwanda. The first prototype includes a dashboard, sales entry, product inventory, customer records, expense tracking, and a basic report view.
+Smart Biz is a business operating workspace for small and medium-sized businesses, starting in Rwanda. It is designed to bring daily business operations into one simple place.
 
-## Current prototype
+## Live application
 
-- Responsive browser interface
-- Record sales in RWF
-- Add products and track stock quantities
-- Add customer records
-- Record expenses
-- View basic totals and export sales/expense records to CSV
+- Production: https://smart-biz-imena.vercel.app/
+- Source: https://github.com/imenatechhub/smart-biz-imena
 
-## Deploy on Vercel
+## Current working modules
 
-This repository is a static HTML, CSS, and JavaScript website. To import it into Vercel:
+- Account registration and sign-in with Supabase Auth
+- Business workspaces and employee membership
+- Role-based access for owners, managers, cashiers, inventory staff and staff
+- Sales recording with payment method and customer association
+- Automatic stock deduction when a sale matches an inventory product
+- Stock movement records for sales
+- Live inventory updates using Supabase Realtime, with a periodic refresh fallback
+- Product inventory with opening quantities and low-stock thresholds
+- Customer records
+- Expense records
+- Basic sales and expense reporting
+- CSV export of sales and expenses
 
-1. Sign in to Vercel with GitHub.
-2. Choose **Add New → Project**.
-3. Import `imenatechhub/smart-biz-imena`.
-4. In Project Settings, select **Other** as the Framework Preset.
-5. Leave the Build Command empty.
-6. Set the Output Directory to `.` (the repository root).
-7. Deploy.
+## Sales and inventory workflow
 
-The homepage is `index.html`; its stylesheet and JavaScript are `styles.css` and `app.js`.
+For a stock item, select the product in the sale form. Smart Biz fills its name and suggested selling total. When the sale is saved, the database validates available stock, records the sale and sale item, deducts the quantity, and writes a stock movement in the same database operation.
 
-## Data and limitations
-
-The prototype currently stores demo records in the browser's local storage. Records are not synchronized between devices or users. Do not use it as the official record system for a real business yet.
+Cashiers can read the product information needed to record sales, but cannot open the inventory-management screen. Product purchase costs are not exposed through the cashier product query.
 
 ## Technology
 
-The current MVP is a static HTML, CSS, and JavaScript prototype. Vercel can host it directly without a build step. GitHub remains the source-code repository.
+- Front end: HTML, CSS and JavaScript
+- Hosting: Vercel
+- Source control: GitHub
+- Authentication, database and realtime updates: Supabase
+- Currency: Rwandan francs (RWF)
 
-## Planned next stages
+The current application is a static web app and does not require a paid build service. Supabase and Vercel free-tier quotas and service availability still apply.
 
-1. Connect a secure Supabase database and user authentication.
-2. Separate each business's data and introduce employee roles.
-3. Improve receipts, reporting, and inventory workflows.
-4. Evaluate compliant electronic invoicing requirements before offering official tax invoices.
-5. Add subscription administration and optional integrations.
+## Planned development roadmap
+
+1. Complete and test the sales, inventory and receipt workflow.
+2. Improve product management, stock adjustments, purchases and stock history.
+3. Add customer balances, credit tracking and payment follow-up.
+4. Expand expenses, profit summaries and date-filtered reports.
+5. Improve staff invitations, permissions and audit history.
+6. Add printable/downloadable receipts and configurable business details.
+7. Add QR-based ordering and customer-facing payment instructions.
+8. Evaluate Tap & Pay and payment-provider integrations. Payment verification must come from a supported provider; an NFC tag alone does not confirm payment.
+9. Add optional reminders, customer loyalty and business insights.
+10. Review Rwanda-specific electronic invoicing and tax requirements before presenting receipts as official tax invoices.
+
+## Deployment
+
+The repository is a static HTML, CSS and JavaScript application. Vercel's Git integration deploys changes pushed to the connected production branch. The homepage is `index.html`, with `styles.css` and `app.js`.
 
 ## Brand
 
