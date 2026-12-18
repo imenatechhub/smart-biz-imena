@@ -3,6 +3,7 @@ const SUPABASE_PUBLISHABLE_KEY="sb_publishable_tVpz1JO5ix1EHu1kFqm9Bw_algtXmsu";
 const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
 let sessionUser=null,activeBusiness=null,activeRole="staff",currentPage="overview",activeForm="",authMode="signin",teamMembers=[];
 let inventoryChannel=null,inventoryRefreshTimer=null,inventoryRefreshInterval=null;
+let saleCart=[];
 let data={products:[],sales:[],customers:[],expenses:[]};
 const $=id=>document.getElementById(id);
 const money=n=>"RWF "+Number(n||0).toLocaleString("en-US");
@@ -91,8 +92,8 @@ async function loadData(){
  ]);
  for(const x of q)if(x.error)throw x.error;
  const items=q[4].data||[];
- data.products=(q[0].data||[]).map(p=>({id:p.id,name:p.name,category:p.category||"",price:+p.selling_price,stock:+p.stock_quantity,threshold:+p.low_stock_threshold}));
- data.sales=(q[1].data||[]).map(s=>({id:s.id,ref:s.receipt_number,date:s.sold_at,customerId:s.customer_id,item:items.filter(i=>i.sale_id===s.id).map(i=>i.item_name+" × "+i.quantity).join(", ")||"Sale",amount:+s.total,payment:s.payment_method}));
+ data.products=(q[0].data||[]).map(p=>({id:p.id||p.product_id,name:p.name,category:p.category||"",price:+p.selling_price,stock:+p.stock_quantity,threshold:+p.low_stock_threshold}));
+ data.sales=(q[1].data||[]).map(s=>({id:s.id,ref:s.receipt_number,date:s.sold_at,customerId:s.customer_id,item:items.filter(i=>i.sale_id===s.id).map(i=>i.item_name+" × "+i.quantity).join(", ")||"Sale",subtotal:+s.subtotal,discount:+s.discount,amount:+s.total,payment:s.payment_method}));
  data.customers=(q[2].data||[]).map(c=>({id:c.id,name:c.name,phone:c.phone||"",email:c.email||""}));
  data.expenses=(q[3].data||[]).map(e=>({id:e.id,date:e.expense_date,category:e.category||"",description:e.title,amount:+e.amount}));
  renderOverview();if(currentPage!=="overview")renderSection();
@@ -148,6 +149,14 @@ function renderSection(){
  c.querySelectorAll("[data-stock-adjust]").forEach(b=>b.addEventListener("click",()=>{openModal("stock_adjustment");$("f_stock_product").value=b.dataset.stockAdjust;}));
  const search=$("tableSearch");if(search)search.addEventListener("input",()=>{const q=search.value.toLowerCase();c.querySelectorAll("tbody tr").forEach(tr=>tr.classList.toggle("hidden",!tr.textContent.toLowerCase().includes(q)));});
 }
+function renderSaleCart(){
+ const host=$("saleCartLines");if(!host)return;
+ if(!saleCart.length)host.innerHTML='<div class="empty-box">No items added yet.</div>';
+ else host.innerHTML='<div class="table-scroll"><table><thead><tr><th>ITEM</th><th>QTY</th><th>UNIT PRICE</th><th>LINE TOTAL</th><th></th></tr></thead><tbody>'+saleCart.map((x,i)=>'<tr><td>'+esc(x.item_name)+'</td><td>'+x.quantity+'</td><td>'+money(x.unit_price)+'</td><td>'+money(x.quantity*x.unit_price)+'</td><td><button type="button" class="text-button" data-sale-remove="'+i+'">Remove</button></td></tr>').join('')+'</tbody></table></div>';
+ host.querySelectorAll("[data-sale-remove]").forEach(b=>b.addEventListener("click",()=>{saleCart.splice(+b.dataset.saleRemove,1);renderSaleCart();}));
+ const subtotal=saleCart.reduce((sum,x)=>sum+x.quantity*x.unit_price,0);const discount=+$("saleDiscount").value||0;
+ $("saleTotals").textContent="Subtotal: "+money(subtotal)+" · Discount: "+money(discount)+" · Total: "+money(Math.max(0,subtotal-discount));
+}
 function openModal(type){
  activeForm=type;
  const specs={
@@ -161,11 +170,22 @@ function openModal(type){
  const spec=specs[type];$("modalTitle").textContent=spec.title;
  $("formFields").innerHTML=spec.fields.map(f=>'<div class="field '+(f[0]==="description"?"full":"")+'"><label for="f_'+f[0]+'">'+f[1]+'</label>'+(f[2]==="select"?'<select id="f_'+f[0]+'" name="'+f[0]+'">'+f[3].map(o=>'<option value="'+esc(o)+'">'+(f[0]==="stock_product"?esc(data.products.find(p=>p.id===o)?.name||"Product"):(o===""?"No stock product / custom item":esc(o.replaceAll("_"," "))))+"</option>").join("")+'</select>':'<input id="f_'+f[0]+'" name="'+f[0]+'" type="'+f[2]+'" placeholder="'+f[3]+'" '+(f[2]==="number"?(f[0]==="quantity_change"?'min="-1000000" step="0.001"':'min="0" step="0.001"'):"")+' '+(["customer","email"].includes(f[0])?"":"required")+' />')+'</div>').join("");
  if(type==="sale"){
-  $("f_customer").required=false;
-  const syncSaleAmount=()=>{const product=data.products.find(p=>p.name===$("f_product").value);const qty=+$("f_quantity").value||0;if(product&&qty>0)$("f_amount").value=(product.price*qty).toFixed(0);};
-  $("f_product").addEventListener("change",()=>{const product=data.products.find(p=>p.name===$("f_product").value);if(product){$("f_item").value=product.name;syncSaleAmount();}});
-  $("f_quantity").addEventListener("input",syncSaleAmount);
-}if(type==="customer")$("f_email").required=false;
+  saleCart=[];
+  $("formFields").innerHTML='<div class="field full"><label for="saleProduct">Choose a stock product (optional)</label><select id="saleProduct"><option value="">Custom item / service</option>'+data.products.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+money(p.price)+' · Stock: '+p.stock+'</option>').join("")+'</select></div><div class="field"><label for="saleCustomName">Custom item name</label><input id="saleCustomName" type="text" placeholder="e.g. Delivery service"></div><div class="field"><label for="saleQty">Quantity</label><input id="saleQty" type="number" min="0.001" step="0.001" value="1"></div><div class="field"><label for="saleUnitPrice">Unit price (RWF)</label><input id="saleUnitPrice" type="number" min="0" step="1" placeholder="e.g. 5000"></div><div class="field full"><button type="button" class="button button-light" id="saleAddItem">Add item to sale</button></div><div class="field full" id="saleCartLines"><div class="empty-box">No items added yet.</div></div><div class="field"><label for="saleDiscount">Discount (RWF)</label><input id="saleDiscount" type="number" min="0" step="1" value="0"></div><div class="field"><label for="salePayment">Payment method</label><select id="salePayment"><option value="cash">Cash</option><option value="mobile_money">Mobile Money</option><option value="bank_transfer">Bank transfer</option><option value="card">Card</option><option value="credit">Credit</option><option value="other">Other</option></select></div><div class="field full"><label for="saleCustomer">Customer name (optional)</label><input id="saleCustomer" type="text" placeholder="Customer name"></div><div class="field full"><div id="saleTotals" class="sale-totals">Subtotal: RWF 0 · Discount: RWF 0 · Total: RWF 0</div></div>';
+  $("saleProduct").addEventListener("change",()=>{const p=data.products.find(x=>x.id===$("saleProduct").value);if(p){$("saleCustomName").value=p.name;$("saleUnitPrice").value=p.price;}else{$("saleCustomName").value="";$("saleUnitPrice").value="";}});
+  $("saleAddItem").addEventListener("click",()=>{
+   const product=data.products.find(p=>p.id===$("saleProduct").value)||null;
+   const name=product?.name||$("saleCustomName").value.trim();const quantity=+$("saleQty").value;const unit_price=+$("saleUnitPrice").value;
+   if(!name||quantity<=0||unit_price<0||!Number.isFinite(unit_price)){toast("Enter an item name, quantity and valid unit price.");return;}
+   const already=saleCart.filter(x=>product&&x.product_id===product.id).reduce((n,x)=>n+x.quantity,0);
+   if(product&&already+quantity>product.stock){toast("Not enough stock available for "+product.name+".");return;}
+   const prior=product?saleCart.find(x=>x.product_id===product.id):null;
+   if(prior)prior.quantity+=quantity;else saleCart.push({product_id:product?.id||null,item_name:name,quantity,unit_price});
+   $("saleQty").value="1";renderSaleCart();
+  });
+  $("saleDiscount").addEventListener("input",renderSaleCart);
+  renderSaleCart();
+ }if(type==="customer")$("f_email").required=false;
  $("modalBackdrop").classList.remove("hidden");
 }
 async function renderTeam(){
@@ -210,10 +230,13 @@ async function saveEntry(e){
   }else if(activeForm==="expense"){
    const r=await db.from("expenses").insert({business_id:bid,title:v.description.trim(),category:v.category||null,amount:+v.amount,recorded_by:sessionUser.id});if(r.error)throw r.error;
   }else if(activeForm==="sale"){
-   const qty=+v.quantity,amount=+v.amount;const selectedProduct=data.products.find(p=>p.name===v.product);const saleItem=selectedProduct?.name||v.item.trim();if(!saleItem||qty<=0||amount<=0)throw new Error("Enter an item, quantity and total greater than zero.");
-  const existing=v.customer.trim()?data.customers.find(c=>c.name.toLowerCase()===v.customer.trim().toLowerCase()):null;
-  const sr=await db.rpc("record_sale",{p_business_id:bid,p_item_name:saleItem,p_quantity:qty,p_total:amount,p_payment_method:v.payment,p_customer_id:existing?.id||null,p_customer_name:existing?null:(v.customer.trim()||null)});
-  if(sr.error)throw sr.error;
+   if(!saleCart.length)throw new Error("Add at least one item to the sale.");
+   const subtotal=saleCart.reduce((sum,x)=>sum+x.quantity*x.unit_price,0);const discount=+$("saleDiscount").value||0;
+   if(discount<0||discount>subtotal)throw new Error("Discount cannot exceed the sale subtotal.");
+   const customerName=$("saleCustomer").value.trim();const existing=customerName?data.customers.find(c=>c.name.toLowerCase()===customerName.toLowerCase()):null;
+   const sr=await db.rpc("record_sale_cart",{p_business_id:bid,p_items:saleCart,p_payment_method:$("salePayment").value,p_discount:discount,p_customer_id:existing?.id||null,p_customer_name:existing?null:(customerName||null)});
+   if(sr.error)throw sr.error;
+   saleCart=[];
   }
   $("modalBackdrop").classList.add("hidden");await loadData();toast("Saved to your online business records.");
  }catch(err){toast(err.message||"Could not save this record.");console.error(err);}
