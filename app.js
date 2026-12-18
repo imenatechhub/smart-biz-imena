@@ -72,7 +72,7 @@ async function loadData(){
  const canSeeExpenses=["owner","manager"].includes(activeRole);
  const empty={data:[],error:null};
  const q=await Promise.all([
-  canSeeProducts?db.from("products").select("*").eq("business_id",id).eq("is_active",true).order("name"):Promise.resolve(empty),
+  canSeeProducts?db.from("products").select("id,name,category,selling_price,stock_quantity,low_stock_threshold,is_active").eq("business_id",id).eq("is_active",true).order("name"):Promise.resolve(empty),
   canSeeSales?db.from("sales").select("*").eq("business_id",id).order("sold_at",{ascending:false}):Promise.resolve(empty),
   canSeeCustomers?db.from("customers").select("*").eq("business_id",id).order("name"):Promise.resolve(empty),
   canSeeExpenses?db.from("expenses").select("*").eq("business_id",id).order("expense_date",{ascending:false}):Promise.resolve(empty),
@@ -145,7 +145,7 @@ function openModal(type){
  expense:{title:"Record an expense",fields:[["category","Category","text","e.g. Transport"],["description","Description","text","What was it for?"],["amount","Amount (RWF)","number","e.g. 5000"]]}
  };
  const spec=specs[type];$("modalTitle").textContent=spec.title;
- $("formFields").innerHTML=spec.fields.map(f=>'<div class="field '+(f[0]==="description"?"full":"")+'"><label for="f_'+f[0]+'">'+f[1]+'</label>'+(f[2]==="select"?'<select id="f_'+f[0]+'" name="'+f[0]+'">'+f[3].map(o=>'<option value="'+o+'">'+o.replaceAll("_"," ")+"</option>").join("")+'</select>':'<input id="f_'+f[0]+'" name="'+f[0]+'" type="'+f[2]+'" placeholder="'+f[3]+'" '+(f[2]==="number"?'min="0" step="0.001"':"")+' '+(["customer","email"].includes(f[0])?"":"required")+' />')+'</div>').join("");
+ $("formFields").innerHTML=spec.fields.map(f=>'<div class="field '+(f[0]==="description"?"full":"")+'"><label for="f_'+f[0]+'">'+f[1]+'</label>'+(f[2]==="select"?'<select id="f_'+f[0]+'" name="'+f[0]+'">'+f[3].map(o=>'<option value="'+esc(o)+'">'+(o===""?"No stock product / custom item":esc(o.replaceAll("_"," ")))+"</option>").join("")+'</select>':'<input id="f_'+f[0]+'" name="'+f[0]+'" type="'+f[2]+'" placeholder="'+f[3]+'" '+(f[2]==="number"?'min="0" step="0.001"':"")+' '+(["customer","email"].includes(f[0])?"":"required")+' />')+'</div>').join("");
  if(type==="sale"){
   $("f_customer").required=false;
   const syncSaleAmount=()=>{const product=data.products.find(p=>p.name===$("f_product").value);const qty=+$("f_quantity").value||0;if(product&&qty>0)$("f_amount").value=(product.price*qty).toFixed(0);};
