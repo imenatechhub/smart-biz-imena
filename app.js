@@ -29,11 +29,21 @@ $("year").textContent=new Date().getFullYear();
 $("todayLabel").textContent=new Date().toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric"});
 
 function authModeSet(mode){
- authMode=mode;$("authTitle").textContent=mode==="signup"?"Create your account":"Welcome back";
- $("authSubtitle").textContent=mode==="signup"?"Start managing your business with Smart Biz.":"Sign in to manage your business securely.";
- $("authSubmit").textContent=mode==="signup"?"Create account":"Sign in";
- $("authPassword").autocomplete=mode==="signup"?"new-password":"current-password";
- $("authToggle").textContent=mode==="signup"?"Already have an account? Sign in":"New to Smart Biz? Create an account";msg("authMessage","");
+ authMode=mode;
+ const recovery=mode==="recovery",forgot=mode==="forgot",signup=mode==="signup";
+ $("authTitle").textContent=signup?"Create your account":recovery?"Choose a new password":forgot?"Reset your password":"Welcome back";
+ $("authSubtitle").textContent=signup?"Start managing your business with Smart Biz.":recovery?"Enter and confirm your new password.":forgot?"Enter the email address linked to your Smart Biz account. We'll send you a secure reset link.":"Sign in to manage your business securely.";
+ $("authSubmit").textContent=signup?"Create account":recovery?"Save new password":forgot?"Send reset link":"Sign in";
+ $("authPassword").parentElement.classList.toggle("hidden",forgot);
+ $("authPassword").required=!forgot;
+ $("authPassword").autocomplete=signup||recovery?"new-password":"current-password";
+ $("authPassword").placeholder=recovery?"New password":"At least 6 characters";
+ $("authPasswordConfirmLabel").classList.toggle("hidden",!recovery);
+ $("authPasswordConfirm").required=recovery;
+ $("authPasswordConfirm").value="";
+ $("forgotPasswordBtn").classList.toggle("hidden",signup||forgot||recovery);
+ $("authToggle").textContent=signup?"Already have an account? Sign in":forgot||recovery?"Back to sign in":"New to Smart Biz? Create an account";
+ msg("authMessage","");
 }
 function showAuth(){$("appShell").classList.add("hidden");$("setupScreen").classList.add("hidden");$("authScreen").classList.remove("hidden");}
 function showSetup(){$("appShell").classList.add("hidden");$("authScreen").classList.add("hidden");$("setupScreen").classList.remove("hidden");}
@@ -585,13 +595,29 @@ $("modalBackdrop").addEventListener("click",e=>{if(e.target===$("modalBackdrop")
 $("mobileMenu").addEventListener("click",()=>$("sidebar").classList.toggle("open"));
 $("entryForm").addEventListener("submit",saveEntry);
 $("authToggle").addEventListener("click",()=>authModeSet(authMode==="signin"?"signup":"signin"));
+$("forgotPasswordBtn").addEventListener("click",()=>authModeSet("forgot"));
 $("authForm").addEventListener("submit",async e=>{
  e.preventDefault();const btn=$("authSubmit");btn.disabled=true;msg("authMessage","Please wait…",true);
  try{
   const email=$("authEmail").value.trim(),password=$("authPassword").value;
-  if(authMode==="signup"){const r=await db.auth.signUp({email,password});if(r.error)throw r.error;if(r.data.session)await startWorkspace(r.data.user);else msg("authMessage","Account created. Check your email to confirm it, then sign in.",true);}
-  else{const r=await db.auth.signInWithPassword({email,password});if(r.error)throw r.error;await startWorkspace(r.data.user);}
- }catch(err){msg("authMessage",err.message);}finally{btn.disabled=false;}
+  if(authMode==="forgot"){
+   if(!email)throw new Error("Enter your account email address.");
+   const r=await db.auth.resetPasswordForEmail(email,{redirectTo:window.location.origin+window.location.pathname});
+   if(r.error)throw r.error;
+   msg("authMessage","If an account exists for that email, a password reset link has been sent. Check your inbox and spam folder.",true);
+  }else if(authMode==="recovery"){
+   if(password.length<6)throw new Error("Your new password must be at least 6 characters.");
+   if(password!==$("authPasswordConfirm").value)throw new Error("The passwords do not match.");
+   const r=await db.auth.updateUser({password});if(r.error)throw r.error;
+   await db.auth.signOut();
+   authModeSet("signin");$("authPassword").value="";
+   msg("authMessage","Your password has been changed. You can now sign in with your new password.",true);
+  }else if(authMode==="signup"){
+   const r=await db.auth.signUp({email,password});if(r.error)throw r.error;if(r.data.session)await startWorkspace(r.data.user);else msg("authMessage","Account created. Check your email to confirm it, then sign in.",true);
+  }else{
+   const r=await db.auth.signInWithPassword({email,password});if(r.error)throw r.error;await startWorkspace(r.data.user);
+  }
+ }catch(err){msg("authMessage",err.message||"The request could not be completed.");}finally{btn.disabled=false;}
 });
 $("businessForm").addEventListener("submit",async e=>{
  e.preventDefault();const btn=e.submitter;btn.disabled=true;msg("setupMessage","Creating your workspace…",true);
@@ -622,5 +648,5 @@ $("exportBtn").addEventListener("click",()=>{
  const csv=rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\n");
  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"})),a=document.createElement("a");a.href=url;a.download="smart-biz-records.csv";a.click();URL.revokeObjectURL(url);
 });
-db.auth.onAuthStateChange((_event,session)=>{if(session?.user)setTimeout(()=>startWorkspace(session.user).catch(e=>msg("authMessage",e.message)),0);else{sessionUser=null;activeBusiness=null;showAuth();}});
+db.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"){showAuth();authModeSet("recovery");return;}if(session?.user){if(authMode==="recovery")return;setTimeout(()=>startWorkspace(session.user).catch(e=>msg("authMessage",e.message)),0);}else{sessionUser=null;activeBusiness=null;showAuth();}});
 (async()=>{authModeSet("signin");if(publicStoreSlug){await startPublicStoreGuest();return;}if(qrAssetToken){await startQrAssetGuest();return;}if(qrToken){await startQrGuest();return;}const r=await db.auth.getSession();if(r.error){msg("authMessage",r.error.message);return;}if(r.data.session){try{await startWorkspace(r.data.session.user);}catch(e){showAuth();msg("authMessage",e.message||"Could not load workspace.");}}else showAuth();})();
