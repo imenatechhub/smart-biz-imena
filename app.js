@@ -46,6 +46,7 @@ function authModeSet(mode){
  msg("authMessage","");
 }
 function showAuth(){$("appShell").classList.add("hidden");$("setupScreen").classList.add("hidden");$("authScreen").classList.remove("hidden");}
+function hasRecoveryRedirect(){const query=new URLSearchParams(window.location.search),hash=new URLSearchParams(window.location.hash.replace(/^#/,""));return query.get("type")==="recovery"||hash.get("type")==="recovery";}
 function showSetup(){$("appShell").classList.add("hidden");$("authScreen").classList.add("hidden");$("setupScreen").classList.remove("hidden");}
 function subscribeInventoryUpdates(){
  if(inventoryChannel){db.removeChannel(inventoryChannel);inventoryChannel=null;}
@@ -687,5 +688,5 @@ $("exportBtn").addEventListener("click",()=>{
  const csv=rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\n");
  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"})),a=document.createElement("a");a.href=url;a.download="smart-biz-records.csv";a.click();URL.revokeObjectURL(url);
 });
-db.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"){recoverySession=session||null;showAuth();authModeSet("recovery");return;}if(session?.user){if(authMode==="recovery")return;setTimeout(()=>startWorkspace(session.user).catch(e=>msg("authMessage",e.message)),0);}else{sessionUser=null;activeBusiness=null;showAuth();}});
-(async()=>{authModeSet("signin");if(publicStoreSlug){await startPublicStoreGuest();return;}if(qrAssetToken){await startQrAssetGuest();return;}if(qrToken){await startQrGuest();return;}const r=await db.auth.getSession();if(r.error){msg("authMessage",r.error.message);return;}if(r.data.session){try{await startWorkspace(r.data.session.user);}catch(e){showAuth();msg("authMessage",e.message||"Could not load workspace.");}}else showAuth();})();
+db.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"||(hasRecoveryRedirect()&&session?.user)){recoverySession=session||recoverySession;showAuth();authModeSet("recovery");return;}if(session?.user){if(authMode==="recovery")return;setTimeout(()=>startWorkspace(session.user).catch(e=>msg("authMessage",e.message)),0);}else{sessionUser=null;activeBusiness=null;showAuth();}});
+(async()=>{authModeSet("signin");if(publicStoreSlug){await startPublicStoreGuest();return;}if(qrAssetToken){await startQrAssetGuest();return;}if(qrToken){await startQrGuest();return;}const r=await db.auth.getSession();if(r.error){msg("authMessage",r.error.message);return;}if(hasRecoveryRedirect()){recoverySession=r.data.session||recoverySession;showAuth();authModeSet("recovery");return;}if(r.data.session){try{await startWorkspace(r.data.session.user);}catch(e){showAuth();msg("authMessage",e.message||"Could not load workspace.");}}else showAuth();})();
