@@ -31,6 +31,7 @@ $("todayLabel").textContent=new Date().toLocaleDateString("en-GB",{weekday:"shor
 function authModeSet(mode){
  authMode=mode;
  const recovery=mode==="recovery",forgot=mode==="forgot",signup=mode==="signup";
+ $("accountTypeLabel").classList.toggle("hidden",!signup);
  $("authTitle").textContent=signup?"Create your account":recovery?"Choose a new password":forgot?"Reset your password":"Welcome back";
  $("authSubtitle").textContent=signup?"Start managing your business with Smart Biz.":recovery?"Enter and confirm your new password.":forgot?"Enter the email address linked to your Smart Biz account. We'll send you a secure reset link.":"Sign in to manage your business securely.";
  $("authSubmit").textContent=signup?"Create account":recovery?"Save new password":forgot?"Send reset link":"Sign in";
@@ -653,11 +654,14 @@ $("authForm").addEventListener("submit",async e=>{
    authModeSet("signin");$("authPassword").value="";
    msg("authMessage","Your password has been changed. You can now sign in with your new password.",true);
   }else if(authMode==="signup"){
+   const accountType=$("accountType").value;
+   if(accountType==="employee")throw new Error("Employee accounts are created through a business invitation. Ask the business owner to invite your email, then open the invitation link to join the correct workspace.");
+   if(accountType==="customer")throw new Error("Customer accounts are coming soon. Customers can already place orders through a business Smart Biz link without creating an account.");
    const r=await db.auth.signUp({email,password});if(r.error)throw r.error;if(r.data.session)await startWorkspace(r.data.user);else msg("authMessage","Account created. Check your email to confirm it, then sign in.",true);
   }else{
    const r=await db.auth.signInWithPassword({email,password});if(r.error)throw r.error;await startWorkspace(r.data.user);
   }
- }catch(err){msg("authMessage",err.message||"The request could not be completed.");}finally{btn.disabled=false;}
+ }catch(err){const detail=String(err.message||"");msg("authMessage",/rate.?limit|over_email_send_rate_limit/i.test(detail)?"Smart Biz has temporarily reached its email sending limit. Please wait before requesting another email. Repeated attempts will not speed it up.":detail||"The request could not be completed.");}finally{btn.disabled=false;}
 });
 $("businessForm").addEventListener("submit",async e=>{
  e.preventDefault();const btn=e.submitter;btn.disabled=true;msg("setupMessage","Creating your workspace…",true);
